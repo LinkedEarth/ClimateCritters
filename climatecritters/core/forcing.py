@@ -807,13 +807,15 @@ class Forcing:
 
     _INTERPOLATION_KINDS = {"cubic", "linear"}
 
-    def __init__(self, data, time=None, params=None, interpolation="cubic", plot_kwargs=None):
+    def __init__(self, data, time=None, params=None, interpolation="cubic", plot_kwargs=None,
+                 label=None):
         self.data = data
         self.time = time
         self.params = {} if params is None else dict(params)
         self.plot_kwargs = plot_kwargs or {}
         self.forcing_type = None
         self.summary = None
+        self.label = label
 
         if isinstance(data, ForcingSequence):
             # Delegate to compile() which returns a fully initialised Forcing.
@@ -901,6 +903,7 @@ class Forcing:
         obj.params = {}
         obj.plot_kwargs = {}
         obj.forcing_type = "sequence"
+        obj.label = compiled.get("label")
 
         segs = compiled["segments"]
         t_end = compiled["t_end"]
