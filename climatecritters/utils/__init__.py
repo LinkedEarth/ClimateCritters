@@ -12,3 +12,4 @@ from .solver import *
 from .noise import *
 from .constants import *
 from .bifurcation import *
+from .sweep import *

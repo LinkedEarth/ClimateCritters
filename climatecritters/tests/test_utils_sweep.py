@@ -1,0 +1,251 @@
+"""Tests for climatecritters.utils.sweep.
+
+Organised in tiers:
+
+1. Classification -- parameter / forcing / configuration / run-config axes,
+   against the real `Stommel` model (bistable regime, lambda_T >> lambda_S,
+   shared with test_utils_bifurcation.py) plus a synthetic configuration-only
+   fixture (no real model_critter has a constructor kwarg that ISN'T also
+   mirrored into param_values, so that branch needs a purpose-built model).
+2. Catalog -- stable, content-derived run_id; forcing axes display labels,
+   not Forcing reprs.
+3. Execution -- submit()/get() monotonic-store and rerun semantics; swept
+   run-config (y0/t_span/method) values actually threaded through to
+   Model.integrate().
+4. filter() -- non-destructive, independent copies.
+5. Validation errors -- unknown key, missing/duplicate forcing labels,
+   reserved run-config key collision.
+"""
+import numpy as np
+import pytest
+
+from climatecritters.core.forcing import Forcing
+from climatecritters.core.model import Model
+from climatecritters.model_critters.stommel import Stommel
+from climatecritters.utils.sweep import Sweep, SweepSpec
+
+BISTABLE_KWARGS = {"lambda_T": 5.0, "lambda_S": 0.2}
+
+
+class _DummyModel(Model):
+    """Fixture only -- exercises the configuration-only classification branch.
+
+    `mode` is a constructor-only kwarg deliberately NOT mirrored into
+    param_values (every real model_critter mirrors all of its ctor kwargs).
+    """
+
+    def __init__(self, var_name="dummy", alpha=1.0, mode="A", **kwargs):
+        super().__init__(var_name, state_variables=["x"], **kwargs)
+        self.alpha = alpha
+        self.mode = mode
+        self.param_values = {"alpha": alpha}
+
+    def dydt(self, t, x):
+        sign = 1.0 if self.mode == "A" else -1.0
+        return [sign * self.get_param_value("alpha", t, x) * x[0]]
+
+
+class TestClassification:
+    def test_parameter_forcing_and_ambiguous_key(self):
+        e_low = Forcing(lambda t: 0.1, label="E_low")
+        e_high = Forcing(lambda t: 0.4, label="E_high")
+        spec = SweepSpec(
+            model_cls=Stommel,
+            sweep={
+                "alpha": [0.8, 1.0, 1.2],  # parameter axis
+                "lambda_T": [1.0, 5.0],    # ambiguous -> parameter
+                "E": [e_low, e_high],      # forcing axis
+            },
+            t_span=(0, 40), y0=[1.0, 0.0],
+            base_kwargs={"lambda_S": 0.2},
+        )
+        sweep = Sweep(spec)
+        assert sweep._axes["alpha"][0] == "parameter"
+        assert sweep._axes["lambda_T"][0] == "parameter"
+        assert sweep._axes["E"][0] == "forcing"
+        assert len(sweep) == 3 * 2 * 2
+        assert set(sweep.catalog["E"]) == {"E_low", "E_high"}
+
+    def test_configuration_only_axis(self):
+        spec = SweepSpec(
+            model_cls=_DummyModel,
+            sweep={"alpha": [0.1, 0.2], "mode": ["A", "B"]},
+            t_span=(0, 5), y0=[1.0],
+        )
+        sweep = Sweep(spec)
+        assert sweep._axes["alpha"][0] == "parameter"
+        assert sweep._axes["mode"][0] == "configuration"
+        assert len(sweep) == 4
+
+    def test_swept_y0_and_t_span_and_method_are_run_config_axes(self):
+        spec = SweepSpec(
+            model_cls=Stommel,
+            sweep={"E": [0.2, 0.3]},
+            t_span=[(0, 10), (0, 20)],
+            y0=[[1.0, -0.2], [1.0, 0.0], [1.0, 0.5]],
+            method=["RK45", "LSODA"],
+            base_kwargs=BISTABLE_KWARGS,
+        )
+        sweep = Sweep(spec)
+        assert sweep._axes["y0"][0] == "run_config"
+        assert sweep._axes["t_span"][0] == "run_config"
+        assert sweep._axes["method"][0] == "run_config"
+        assert len(sweep) == 2 * 3 * 2 * 2
+
+    def test_fixed_y0_t_span_method_are_not_axes(self):
+        spec = SweepSpec(
+            model_cls=Stommel, sweep={"E": [0.2, 0.3]},
+            t_span=(0, 40), y0=[1.0, 0.0], method="RK45",
+            base_kwargs=BISTABLE_KWARGS,
+        )
+        sweep = Sweep(spec)
+        assert set(sweep._axes) == {"E"}
+
+
+class TestCatalog:
+    def test_run_id_is_content_derived_not_row_index(self):
+        spec = SweepSpec(
+            model_cls=Stommel, sweep={"E": [0.2, 0.25, 0.3]},
+            t_span=(0, 40), y0=[1.0, 0.0], base_kwargs=BISTABLE_KWARGS,
+        )
+        full = Sweep(spec)
+        reversed_spec = SweepSpec(
+            model_cls=Stommel, sweep={"E": [0.3, 0.25, 0.2]},
+            t_span=(0, 40), y0=[1.0, 0.0], base_kwargs=BISTABLE_KWARGS,
+        )
+        reversed_sweep = Sweep(reversed_spec)
+        id_by_e_full = dict(zip(full.catalog["E"], full.catalog["run_id"]))
+        id_by_e_rev = dict(zip(reversed_sweep.catalog["E"], reversed_sweep.catalog["run_id"]))
+        assert id_by_e_full == id_by_e_rev
+
+    def test_catalog_shows_forcing_label_not_repr(self):
+        f = Forcing(lambda t: 0.2, label="steady")
+        spec = SweepSpec(
+            model_cls=Stommel, sweep={"E": [f]},
+            t_span=(0, 40), y0=[1.0, 0.0], base_kwargs=BISTABLE_KWARGS,
+        )
+        sweep = Sweep(spec)
+        assert list(sweep.catalog["E"]) == ["steady"]
+
+    def test_never_holds_output_objects(self):
+        spec = SweepSpec(
+            model_cls=Stommel, sweep={"E": [0.2, 0.3]},
+            t_span=(0, 10), y0=[1.0, 0.0], base_kwargs=BISTABLE_KWARGS,
+        )
+        sweep = Sweep(spec)
+        sweep.submit()
+        assert "output" not in sweep.catalog.columns
+        assert all(sweep.catalog["status"] == "done")
+
+
+class TestExecution:
+    def test_submit_and_get_are_monotonic(self):
+        spec = SweepSpec(
+            model_cls=Stommel, sweep={"E": [0.2, 0.25, 0.3]},
+            t_span=(0, 10), y0=[1.0, 0.0], base_kwargs=BISTABLE_KWARGS,
+        )
+        sweep = Sweep(spec)
+        subset = list(sweep.catalog["run_id"])[:2]
+
+        sweep.submit(subset)
+        assert set(sweep.get()) == set(subset)
+
+        call_count = {"n": 0}
+        original_integrate = Stommel.integrate
+
+        def counting_integrate(self, *args, **kwargs):
+            call_count["n"] += 1
+            return original_integrate(self, *args, **kwargs)
+
+        Stommel.integrate = counting_integrate
+        try:
+            sweep.submit(subset)  # rerun=False -> no-op
+            assert call_count["n"] == 0
+            sweep.submit(subset, rerun=True)
+            assert call_count["n"] == len(subset)
+        finally:
+            Stommel.integrate = original_integrate
+
+        sweep.submit()
+        assert len(sweep.get()) == len(sweep)
+
+    def test_get_omits_not_yet_done(self):
+        spec = SweepSpec(
+            model_cls=Stommel, sweep={"E": [0.2, 0.3]},
+            t_span=(0, 10), y0=[1.0, 0.0], base_kwargs=BISTABLE_KWARGS,
+        )
+        sweep = Sweep(spec)
+        assert sweep.get() == {}
+
+    def test_swept_y0_is_threaded_through_to_integrate(self):
+        ic_values = [-0.2, 0.0, 0.5]
+        spec = SweepSpec(
+            model_cls=Stommel, sweep={"E": [0.2, 0.3]},
+            t_span=(0, 10), y0=[[1.0, ic] for ic in ic_values],
+            base_kwargs=BISTABLE_KWARGS,
+            solver_kwargs={"rtol": 1e-8, "atol": 1e-10},
+        )
+        sweep = Sweep(spec)
+        sweep.submit()
+        results = sweep.get()
+        assert len(results) == len(sweep)
+        for run_id, output in results.items():
+            row = sweep.catalog.loc[sweep.catalog["run_id"] == run_id].iloc[0]
+            assert output.state_variables["T"][0] == pytest.approx(row["y0"][0])
+            assert output.state_variables["S"][0] == pytest.approx(row["y0"][1])
+
+
+class TestFilter:
+    def test_filter_is_non_destructive(self):
+        spec = SweepSpec(
+            model_cls=Stommel, sweep={"E": [0.2, 0.25, 0.3]},
+            t_span=(0, 10), y0=[1.0, 0.0], base_kwargs=BISTABLE_KWARGS,
+        )
+        sweep = Sweep(spec)
+        sweep.submit()
+        good_ids = list(sweep.catalog["run_id"])[:-1]
+
+        cleaned = sweep.filter(good_ids)
+        assert len(cleaned) == len(good_ids)
+        assert len(sweep) == 3
+        assert len(sweep.get()) == 3
+        assert cleaned._results is not sweep._results
+        assert cleaned.catalog is not sweep.catalog
+
+    def test_filter_before_submit_keeps_pending(self):
+        spec = SweepSpec(
+            model_cls=Stommel, sweep={"E": [0.2, 0.25, 0.3]},
+            t_span=(0, 10), y0=[1.0, 0.0], base_kwargs=BISTABLE_KWARGS,
+        )
+        sweep = Sweep(spec)
+        candidate = sweep.filter(sweep.catalog[sweep.catalog["E"] == 0.2])
+        assert len(candidate) == 1
+        assert all(candidate.catalog["status"] == "pending")
+
+
+class TestValidationErrors:
+    def _spec(self, **overrides):
+        kwargs = dict(
+            model_cls=Stommel, sweep={}, t_span=(0, 1), y0=[1.0, 0.0],
+            base_kwargs=BISTABLE_KWARGS,
+        )
+        kwargs.update(overrides)
+        return SweepSpec(**kwargs)
+
+    def test_unknown_key(self):
+        with pytest.raises(ValueError, match="Unknown sweep key"):
+            Sweep(self._spec(sweep={"not_a_real_key": [1, 2]}))
+
+    def test_forcing_missing_label(self):
+        with pytest.raises(ValueError, match="must have `label` set"):
+            Sweep(self._spec(sweep={"E": [Forcing(lambda t: 0.1)]}))
+
+    def test_forcing_duplicate_labels(self):
+        f1 = Forcing(lambda t: 0.1, label="dup")
+        f2 = Forcing(lambda t: 0.2, label="dup")
+        with pytest.raises(ValueError, match="must be distinct"):
+            Sweep(self._spec(sweep={"E": [f1, f2]}))
+
+    def test_reserved_run_config_key_collision(self):
+        with pytest.raises(ValueError, match="reserved SweepSpec run-config"):
+            Sweep(self._spec(sweep={"y0": [1, 2]}))

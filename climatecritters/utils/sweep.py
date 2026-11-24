@@ -1,0 +1,356 @@
+"""Parameter / forcing / configuration / initial-condition sweeps over a Model.
+
+Running a single model/parameter combination is already well supported
+(`Model.integrate`, `set_param_value`, `register_forcing`, `param_values`).
+This module adds the missing piece: running a *sweep* -- varying one or more
+control parameters, forcings, constructor-level configuration options, or
+initial conditions across a grid of combinations, holding onto the outputs,
+and letting a caller browse/filter which combinations they actually care
+about.
+
+Two objects: `SweepSpec` is a plain, inert description of the sweep; `Sweep`
+owns everything stateful -- validating the spec against the model, building
+the combination catalog, running combinations, and storing/serving results.
+
+The `sweep` dict is flat and classified automatically by introspecting the
+model, not by the caller tagging each key:
+
+======================================  ==================
+check                                    classification
+======================================  ==================
+list elements are `Forcing` instances    forcing axis
+key exists in ``model.param_values``     parameter axis
+key exists in ``model_cls.__init__``     configuration axis
+neither                                  ``ValueError``
+======================================  ==================
+
+A key valid both as a `param_values` entry and a constructor keyword (true of
+every current model_critter) resolves to **parameter**, since that is the
+model's own declared runtime-sweepable set.
+
+A model instance never holds a pending ``t_span``/``y0``/``method`` -- those
+only exist as `Model.integrate`'s call arguments -- so they live as named
+`SweepSpec` fields rather than `sweep` dict keys. Each may still be swept:
+give it a *list* of its natural shape (a list of ``y0`` vectors, ``t_span``
+tuples, or method strings) instead of a single instance, and it becomes an
+additional axis in the same catalog, detected by shape (are its elements
+themselves sequences, or scalars?) rather than by name. This is how an
+ensemble of initial conditions is swept -- e.g. 21 initial conditions x 3
+forcing values becomes one 63-row catalog rather than 21 separate `Sweep`
+objects.
+
+Every combination gets its own freshly constructed model instance, never a
+mutated, reused one -- some ``dydt`` implementations mutate instance state
+(see `climatecritters.utils.bifurcation`'s ``_prime_bookkeeping`` for a
+concrete precedent), so reuse is not safe in general.
+
+The catalog is a navigational "card catalog," not a results store: each row
+gets a stable ``run_id`` -- a hash of the combination's own values, not the
+row index, so filtering or reordering never changes ids -- and only ever
+grows a ``status`` column (``pending``/``done``/``error``). It never holds
+output objects; those live in the results store, looked up by ``run_id``.
+"""
+from __future__ import annotations
+
+import hashlib
+import inspect
+import itertools
+from dataclasses import dataclass, field
+from typing import Any
+
+import pandas as pd
+
+from climatecritters.core.forcing import Forcing
+
+__all__ = [
+    'SweepSpec',
+    'Sweep',
+]
+
+
+@dataclass
+class SweepSpec:
+    """Declarative description of a sweep; does no validation on its own.
+
+    Parameters
+    ----------
+    model_cls : type
+        A `climatecritters.core.model.Model` subclass. A fresh instance is
+        constructed for every combination.
+    sweep : dict
+        Flat mapping of ``key -> list of values``, classified automatically
+        by `Sweep` into parameter, forcing, or configuration axes.
+    t_span : tuple
+        Passed to `Model.integrate` for every combination, unless given as a
+        *list* of tuples, in which case it becomes a swept axis too.
+    y0 : list
+        Initial state vector, passed to `Model.integrate`. Given as a list of
+        vectors (one per combination) instead of a single vector, it becomes
+        a swept axis -- this is how an initial-condition ensemble is swept.
+    method : str, default "RK45"
+        Integration method, passed to `Model.integrate`. Given as a list of
+        strings, it becomes a swept axis.
+    base_kwargs : dict, optional
+        Constructor kwargs shared by every combination, merged with that
+        combination's own swept parameter/forcing/configuration values.
+    solver_kwargs : dict, optional
+        Forwarded to `Model.integrate`'s own ``kwargs=`` parameter (e.g.
+        ``t_eval``, ``rtol``, ``atol``).
+    """
+
+    model_cls: type
+    sweep: dict
+    t_span: tuple
+    y0: list
+    method: str = "RK45"
+    base_kwargs: dict = field(default_factory=dict)
+    solver_kwargs: dict = field(default_factory=dict)
+
+
+RUN_CONFIG_FIELDS = ("y0", "t_span", "method")
+
+
+def _is_sequence(value):
+    return hasattr(value, "__len__") and not isinstance(value, str)
+
+
+def _is_swept_shape(value):
+    """True if `value` holds several per-combination values (each itself a
+    sequence -- a vector or tuple), rather than being one instance of that
+    shape."""
+    return _is_sequence(value) and len(value) > 0 and all(_is_sequence(el) for el in value)
+
+
+def _is_forcing_axis(values):
+    return len(values) > 0 and all(isinstance(v, Forcing) for v in values)
+
+
+def _combo_token(key, value, kind):
+    if kind == "forcing":
+        return f"{key}=forcing:{value.label}"
+    return f"{key}={value!r}"
+
+
+def _combo_hash(combo, axes):
+    parts = [_combo_token(k, combo[k], axes[k][0]) for k in sorted(combo)]
+    digest = hashlib.sha1("|".join(parts).encode()).hexdigest()
+    return digest[:12]
+
+
+class Sweep:
+    """Validates a `SweepSpec`, builds the combination catalog, and runs it.
+
+    Parameters
+    ----------
+    spec : SweepSpec
+
+    Attributes
+    ----------
+    catalog : pandas.DataFrame
+        One row per combination: ``run_id``, one column per swept axis
+        (forcing axes show each `Forcing`'s ``label``, not its repr), and a
+        ``status`` column (``pending``/``done``/``error``). Never holds
+        output objects -- look those up with `get`.
+    """
+
+    def __init__(self, spec: SweepSpec):
+        self.spec = spec
+        self._axes = self._classify(spec)
+        self._combos: dict[str, dict] = {}
+        self._results: dict[str, Any] = {}
+        self.catalog = self._build_catalog()
+
+    # ------------------------------------------------------------------ #
+    # validation / classification
+    # ------------------------------------------------------------------ #
+    def _classify(self, spec: SweepSpec) -> dict:
+        model_cls = spec.model_cls
+        try:
+            probe = model_cls(**spec.base_kwargs)
+        except Exception as exc:
+            raise ValueError(
+                f"Could not construct a probe {model_cls.__name__}(**{spec.base_kwargs!r}) "
+                f"to validate the sweep: {exc}"
+            ) from exc
+
+        reserved = sorted(set(RUN_CONFIG_FIELDS) & set(spec.sweep))
+        if reserved:
+            raise ValueError(
+                f"Sweep key(s) {reserved} collide with reserved SweepSpec run-config "
+                f"fields; to sweep y0/t_span/method, give that SweepSpec field itself a "
+                f"list (of vectors/tuples/strings) instead of a sweep-dict key."
+            )
+
+        param_keys = set(probe.param_values.keys())
+        ctor_keys = set(inspect.signature(model_cls.__init__).parameters) - {"self"}
+
+        axes = {}
+        for key, raw_values in spec.sweep.items():
+            values = list(raw_values)
+            if not values:
+                raise ValueError(f"Sweep axis '{key}' has no values.")
+
+            if _is_forcing_axis(values):
+                self._validate_forcing_labels(key, values)
+                axes[key] = ("forcing", values)
+            elif key in param_keys:
+                # A key valid both as a param_values entry AND a constructor
+                # kwarg (true of every current model_critter) resolves to
+                # "parameter": the model's own declared runtime-sweepable set.
+                axes[key] = ("parameter", values)
+            elif key in ctor_keys:
+                axes[key] = ("configuration", values)
+            else:
+                valid = sorted(param_keys | ctor_keys)
+                raise ValueError(
+                    f"Unknown sweep key '{key}': not a Forcing-valued axis, not in "
+                    f"param_values, and not a constructor keyword of {model_cls.__name__}. "
+                    f"Valid keys: {valid}"
+                )
+
+        if _is_swept_shape(spec.y0):
+            axes["y0"] = ("run_config", [tuple(v) for v in spec.y0])
+        if _is_swept_shape(spec.t_span):
+            axes["t_span"] = ("run_config", [tuple(v) for v in spec.t_span])
+        if _is_sequence(spec.method):
+            axes["method"] = ("run_config", list(spec.method))
+
+        return axes
+
+    @staticmethod
+    def _validate_forcing_labels(key, forcings):
+        labels = [f.label for f in forcings]
+        if any(label is None for label in labels):
+            raise ValueError(
+                f"Sweep axis '{key}': every Forcing must have `label` set to be used "
+                "in a sweep (pass label=... when constructing it)."
+            )
+        if len(set(labels)) != len(labels):
+            dupes = sorted({l for l in labels if labels.count(l) > 1})
+            raise ValueError(
+                f"Sweep axis '{key}': Forcing labels must be distinct within an axis; "
+                f"duplicate label(s) {dupes}. Pass a distinct label=... to disambiguate."
+            )
+
+    # ------------------------------------------------------------------ #
+    # catalog
+    # ------------------------------------------------------------------ #
+    def _build_catalog(self) -> pd.DataFrame:
+        keys = list(self._axes)
+        value_lists = [self._axes[k][1] for k in keys]
+        rows = []
+        for combo_values in itertools.product(*value_lists):
+            combo = dict(zip(keys, combo_values))
+            run_id = _combo_hash(combo, self._axes)
+            self._combos[run_id] = combo
+            row = {"run_id": run_id, "status": "pending"}
+            for key, value in combo.items():
+                kind = self._axes[key][0]
+                row[key] = value.label if kind == "forcing" else value
+            rows.append(row)
+        return pd.DataFrame(rows, columns=["run_id", *keys, "status"])
+
+    # ------------------------------------------------------------------ #
+    # id normalization
+    # ------------------------------------------------------------------ #
+    def _normalize_ids(self, ids_or_df):
+        if ids_or_df is None:
+            return list(self._combos)
+        if isinstance(ids_or_df, pd.DataFrame):
+            return list(ids_or_df["run_id"])
+        if isinstance(ids_or_df, str):
+            return [ids_or_df]
+        return list(ids_or_df)
+
+    # ------------------------------------------------------------------ #
+    # execution
+    # ------------------------------------------------------------------ #
+    def submit(self, ids_or_df=None, rerun: bool = False) -> "Sweep":
+        """Run any requested combination not already stored.
+
+        Parameters
+        ----------
+        ids_or_df : pandas.DataFrame, list of str, str, or None
+            Which combinations to run -- a (typically filtered) view of
+            `catalog`, a list of ``run_id``s, a single ``run_id``, or
+            ``None`` for every combination.
+        rerun : bool, default False
+            If True, recompute the given ids even if already stored. Never
+            drops results for ids not included in this call -- the results
+            store only ever grows.
+
+        Returns
+        -------
+        Sweep
+            ``self``, for chaining.
+        """
+        for run_id in self._normalize_ids(ids_or_df):
+            if run_id not in self._combos:
+                raise KeyError(f"Unknown run_id {run_id!r} -- not in this Sweep's catalog.")
+            if run_id in self._results and not rerun:
+                continue
+            combo = self._combos[run_id]
+            model_kwargs = {
+                **{k: v for k, v in combo.items() if self._axes[k][0] != "run_config"},
+                **self.spec.base_kwargs,
+            }
+            t_span = combo.get("t_span", self.spec.t_span)
+            y0 = list(combo["y0"]) if "y0" in combo else self.spec.y0
+            method = combo.get("method", self.spec.method)
+            mask = self.catalog["run_id"] == run_id
+            try:
+                model = self.spec.model_cls(**model_kwargs)
+                self._results[run_id] = model.integrate(
+                    t_span=t_span, y0=y0, method=method,
+                    kwargs=(self.spec.solver_kwargs or None),
+                )
+                self.catalog.loc[mask, "status"] = "done"
+            except Exception as exc:
+                self._results.pop(run_id, None)
+                self.catalog.loc[mask, "status"] = "error"
+                self.catalog.loc[mask, "error"] = str(exc)
+        return self
+
+    def get(self, ids_or_df=None) -> dict:
+        """Return stored results for the requested combinations.
+
+        Parameters
+        ----------
+        ids_or_df : pandas.DataFrame, list of str, str, or None
+            Same accepted forms as `submit`. ``None`` means every combination.
+
+        Returns
+        -------
+        dict
+            ``{run_id: Output}``, silently omitting anything pending, errored,
+            or never submitted.
+        """
+        return {
+            run_id: self._results[run_id]
+            for run_id in self._normalize_ids(ids_or_df)
+            if run_id in self._results
+        }
+
+    def filter(self, ids_or_df) -> "Sweep":
+        """Return a new `Sweep` holding only the requested combinations.
+
+        Both the catalog and the results store are independently copied --
+        ``self`` is left untouched. This is the supported way to discard
+        undesired combinations before running, or corrupted output after
+        running, without losing the original.
+        """
+        ids = set(self._normalize_ids(ids_or_df))
+        new = Sweep.__new__(Sweep)
+        new.spec = self.spec
+        new._axes = self._axes
+        new._combos = {k: v for k, v in self._combos.items() if k in ids}
+        new._results = dict({k: v for k, v in self._results.items() if k in ids})
+        new.catalog = self.catalog[self.catalog["run_id"].isin(ids)].reset_index(drop=True).copy()
+        return new
+
+    def __len__(self):
+        return len(self._combos)
+
+    def __repr__(self):
+        done = sum(1 for s in self.catalog["status"] if s == "done")
+        return f"Sweep({len(self)} combos, {done} done, axes={list(self._axes)})"
