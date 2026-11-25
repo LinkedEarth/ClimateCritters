@@ -21,6 +21,13 @@ Organised in tiers:
    defined function); unknown run_ids are ignored on load.
 7. Metric extraction -- extract_metrics() left-joins computed columns onto a
    catalog copy without mutating the Sweep; NaN for unrequested/missing ids.
+8. forcing_spec -- a Forcing-valued axis routed through register_forcing() by
+   naming its key in SweepSpec.forcing_spec, rather than a constructor keyword:
+   state-variable additive noise, parameter additive composition, the
+   state-variable-without-an-entry error, forcing_spec/sweep key mismatches,
+   unknown attachment_style/timing sub-keys, distinct-label validation,
+   leaving a key out keeps the pre-existing constructor-kwarg behavior, and
+   the parallel (n_jobs) execution path.
 """
 import pickle
 
@@ -424,6 +431,128 @@ class TestMetricExtraction:
         enriched = extract_metrics(sweep, lambda output: {"q_final": 0.0})
         assert list(enriched.columns) == list(sweep.catalog.columns)
         assert enriched is not sweep.catalog
+
+
+class TestForcingSpecAttachment:
+    """`SweepSpec.forcing_spec` -- routing a Forcing-valued axis through
+    `register_forcing` by naming its key, rather than wrapping each value."""
+
+    def test_state_additive_forcing_spec_changes_trajectory(self):
+        eps0 = Forcing(lambda t: 0.0, label="eps0")
+        eps1 = Forcing(lambda t: 0.05, label="eps1")
+        spec = SweepSpec(
+            model_cls=Stommel, sweep={"S": [eps0, eps1]},
+            forcing_spec={"S": {"attachment_style": "additive", "timing": "pre"}},
+            t_span=(0, 10), y0=[1.0, 0.0], base_kwargs=BISTABLE_KWARGS,
+        )
+        sweep = Sweep(spec)
+        assert set(sweep.catalog["S"]) == {"eps0", "eps1"}
+        sweep.submit()
+        assert all(sweep.catalog["status"] == "done")
+
+        row0 = sweep.catalog.loc[sweep.catalog["S"] == "eps0", "run_id"].iloc[0]
+        row1 = sweep.catalog.loc[sweep.catalog["S"] == "eps1", "run_id"].iloc[0]
+        out0, out1 = sweep.get(row0)[row0], sweep.get(row1)[row1]
+        # RK45 is adaptive -- the two runs' time grids need not even be the same
+        # length, so compare final states rather than full arrays.
+        assert not np.isclose(out0.state_variables["S"][-1], out1.state_variables["S"][-1])
+
+    def test_parameter_additive_forcing_spec_matches_manual_register_forcing(self):
+        pulse = Forcing(lambda t: 0.1, label="pulse")
+        spec = SweepSpec(
+            model_cls=Stommel, sweep={"E": [pulse]},
+            forcing_spec={"E": {"attachment_style": "additive"}},  # timing omitted -> forced to "pre"
+            t_span=(0, 10), y0=[1.0, 0.0], base_kwargs={**BISTABLE_KWARGS, "E": 0.0},
+        )
+        sweep = Sweep(spec)
+        sweep.submit()
+        run_id = sweep.catalog["run_id"].iloc[0]
+        swept_output = sweep.get(run_id)[run_id]
+
+        manual = Stommel(E=0.0, **BISTABLE_KWARGS)
+        manual.register_forcing("E", pulse, attachment_style="additive")
+        manual_output = manual.integrate(t_span=(0, 10), y0=[1.0, 0.0], method="RK45")
+
+        np.testing.assert_array_equal(
+            swept_output.diagnostic_variables["q"], manual_output.diagnostic_variables["q"]
+        )
+
+    def test_state_variable_without_forcing_spec_entry_raises_helpful_error(self):
+        spec = SweepSpec(
+            model_cls=Stommel, sweep={"S": [Forcing(lambda t: 0.1, label="bad")]},
+            t_span=(0, 10), y0=[1.0, 0.0], base_kwargs=BISTABLE_KWARGS,
+        )
+        with pytest.raises(ValueError, match="forcing_spec"):
+            Sweep(spec)
+
+    def test_forcing_spec_key_not_in_param_values_or_state_raises(self):
+        spec = SweepSpec(
+            model_cls=Stommel, sweep={"not_a_real_target": [Forcing(lambda t: 0.0, label="x")]},
+            forcing_spec={"not_a_real_target": {"attachment_style": "additive", "timing": "pre"}},
+            t_span=(0, 10), y0=[1.0, 0.0], base_kwargs=BISTABLE_KWARGS,
+        )
+        with pytest.raises(ValueError, match="forcing_spec key"):
+            Sweep(spec)
+
+    def test_forcing_spec_key_without_matching_sweep_axis_raises(self):
+        spec = SweepSpec(
+            model_cls=Stommel, sweep={"E": [0.2, 0.3]},
+            forcing_spec={"S": {"attachment_style": "additive", "timing": "pre"}},
+            t_span=(0, 10), y0=[1.0, 0.0], base_kwargs=BISTABLE_KWARGS,
+        )
+        with pytest.raises(ValueError, match="don't match any Forcing-valued"):
+            Sweep(spec)
+
+    def test_forcing_spec_unknown_subkey_raises(self):
+        spec = SweepSpec(
+            model_cls=Stommel, sweep={"S": [Forcing(lambda t: 0.1, label="x")]},
+            forcing_spec={"S": {"attachment_stile": "additive", "timing": "pre"}},  # typo
+            t_span=(0, 10), y0=[1.0, 0.0], base_kwargs=BISTABLE_KWARGS,
+        )
+        with pytest.raises(ValueError, match="unknown key"):
+            Sweep(spec)
+
+    def test_key_absent_from_forcing_spec_keeps_constructor_kwarg_behavior(self):
+        # A Forcing-valued PARAMETER axis with no forcing_spec entry is completely
+        # unaffected by this feature -- same "forcing" classification as before
+        # RegisteredForcing/forcing_spec ever existed.
+        ramp = Forcing(lambda t: 0.25, label="ramp")
+        spec = SweepSpec(
+            model_cls=Stommel, sweep={"E": [ramp]},
+            t_span=(0, 10), y0=[1.0, 0.0], base_kwargs=BISTABLE_KWARGS,
+        )
+        sweep = Sweep(spec)
+        assert sweep._axes["E"][0] == "forcing"
+
+    def test_distinct_labels_still_required_within_a_forcing_spec_axis(self):
+        dup = Forcing(lambda t: 0.1, label="dup")
+        other = Forcing(lambda t: 0.2, label="dup")
+        spec = SweepSpec(
+            model_cls=Stommel, sweep={"S": [dup, other]},
+            forcing_spec={"S": {"attachment_style": "additive", "timing": "pre"}},
+            t_span=(0, 10), y0=[1.0, 0.0], base_kwargs=BISTABLE_KWARGS,
+        )
+        with pytest.raises(ValueError, match="distinct"):
+            Sweep(spec)
+
+    def test_submit_n_jobs_parallel_applies_forcing_spec(self):
+        eps0 = Forcing(lambda t: 0.0, label="eps0")
+        eps1 = Forcing(lambda t: 0.05, label="eps1")
+        spec = SweepSpec(
+            model_cls=Stommel, sweep={"S": [eps0, eps1]},
+            forcing_spec={"S": {"attachment_style": "additive", "timing": "pre"}},
+            t_span=(0, 10), y0=[1.0, 0.0], base_kwargs=BISTABLE_KWARGS,
+        )
+        sequential = Sweep(spec)
+        sequential.submit()
+        parallel = Sweep(spec)
+        parallel.submit(n_jobs=2)
+
+        assert all(parallel.catalog["status"] == "done")
+        for run_id, output in sequential.get().items():
+            np.testing.assert_allclose(
+                output.diagnostic_variables["q"], parallel.get()[run_id].diagnostic_variables["q"],
+            )
 
 
 class TestValidationErrors:

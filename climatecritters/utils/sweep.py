@@ -15,18 +15,38 @@ the combination catalog, running combinations, and storing/serving results.
 The `sweep` dict is flat and classified automatically by introspecting the
 model, not by the caller tagging each key:
 
-======================================  ==================
-check                                    classification
-======================================  ==================
-list elements are `Forcing` instances    forcing axis
-key exists in ``model.param_values``     parameter axis
-key exists in ``model_cls.__init__``     configuration axis
-neither                                  ``ValueError``
-======================================  ==================
+===========================================  ==================
+check                                         classification
+===========================================  ==================
+list elements are `Forcing`, key in           registered-forcing axis
+``forcing_spec``
+list elements are `Forcing`, key not in       forcing axis
+``forcing_spec``
+key exists in ``model.param_values``          parameter axis
+key exists in ``model_cls.__init__``          configuration axis
+neither                                       ``ValueError``
+===========================================  ==================
 
 A key valid both as a `param_values` entry and a constructor keyword (true of
 every current model_critter) resolves to **parameter**, since that is the
 model's own declared runtime-sweepable set.
+
+A `Forcing`-valued axis is, by default, passed straight to the constructor,
+exactly like a plain value -- this already covers "replacement" forcings on a
+*parameter*, since `Model._resolve_param` resolves a `Forcing`-valued
+``param_values`` entry itself, no `register_forcing` call involved. It cannot
+express anything `register_forcing` can: additive composition on top of a
+base value, or any forcing on a *state* variable (state variables have no
+constructor-keyword equivalent at all). For those, name the axis's key in
+`SweepSpec.forcing_spec` instead -- a key present there routes that axis
+through `model.register_forcing(key, forcing, **forcing_spec[key])` on each
+freshly constructed instance, right before `integrate()`, instead of passing
+it to the constructor. `forcing_spec[key]` is a plain dict of
+``attachment_style``/``timing`` kwargs (either may be omitted; `register_forcing`
+resolves its own defaults from whatever's given, e.g. timing is forced to
+``"pre"`` for a parameter, required for additive state); the axis's *values*
+stay ordinary `Forcing` objects either way -- only the key's presence in
+`forcing_spec` changes how they're applied, never their own shape or type.
 
 A model instance never holds a pending ``t_span``/``y0``/``method`` -- those
 only exist as `Model.integrate`'s call arguments -- so they live as named
@@ -100,6 +120,15 @@ class SweepSpec:
     solver_kwargs : dict, optional
         Forwarded to `Model.integrate`'s own ``kwargs=`` parameter (e.g.
         ``t_eval``, ``rtol``, ``atol``).
+    forcing_spec : dict, optional
+        Routes a `Forcing`-valued `sweep` axis through `Model.register_forcing`
+        instead of the constructor. Maps ``sweep`` key -> a plain dict of
+        ``{"attachment_style": ..., "timing": ...}`` (either may be omitted;
+        `register_forcing` resolves its own defaults). A key not present here
+        keeps the default behavior: its `Forcing` values are passed straight to
+        the constructor. Required (not just permitted) for any axis targeting a
+        *state* variable, since state variables have no constructor-keyword
+        equivalent at all.
     """
 
     model_cls: type
@@ -109,6 +138,7 @@ class SweepSpec:
     method: str = "RK45"
     base_kwargs: dict = field(default_factory=dict)
     solver_kwargs: dict = field(default_factory=dict)
+    forcing_spec: dict = field(default_factory=dict)
 
 
 RUN_CONFIG_FIELDS = ("y0", "t_span", "method")
@@ -129,9 +159,16 @@ def _is_forcing_axis(values):
     return len(values) > 0 and all(isinstance(v, Forcing) for v in values)
 
 
+_FORCING_SPEC_SUBKEYS = {"attachment_style", "timing"}
+
+
 def _combo_token(key, value, kind):
-    if kind == "forcing":
-        return f"{key}=forcing:{value.label}"
+    if kind in ("forcing", "registered_forcing"):
+        # attachment_style/timing (when kind is "registered_forcing") are fixed
+        # per axis -- declared once in SweepSpec.forcing_spec, not per value --
+        # so, unlike the Forcing's own label, they never vary between combos and
+        # don't need to be part of the hash.
+        return f"{key}={kind}:{value.label}"
     return f"{key}={value!r}"
 
 
@@ -141,7 +178,7 @@ def _combo_hash(combo, axes):
     return digest[:12]
 
 
-def _run_one(model_cls, model_kwargs, t_span, y0, method, solver_kwargs):
+def _run_one(model_cls, model_kwargs, t_span, y0, method, solver_kwargs, registered_forcings=()):
     """Run a single combination; never raises -- failures come back as data.
 
     A module-level function (not a `Sweep` method) so `joblib.Parallel`'s
@@ -151,9 +188,16 @@ def _run_one(model_cls, model_kwargs, t_span, y0, method, solver_kwargs):
     carry one as a forcing-axis value. Catching the exception here, rather
     than letting it propagate, keeps one bad combination from aborting the
     whole batch -- matching `Sweep.submit`'s sequential-path behavior.
+
+    ``registered_forcings`` is a list of ``(var_name, forcing, attachment_style,
+    timing)`` tuples, applied via ``model.register_forcing(...)`` on the freshly
+    constructed instance, after construction and before ``integrate()`` -- this is
+    how a `SweepSpec.forcing_spec` entry (see module docstring) gets attached.
     """
     try:
         model = model_cls(**model_kwargs)
+        for var_name, forcing, attachment_style, timing in registered_forcings:
+            model.register_forcing(var_name, forcing, attachment_style=attachment_style, timing=timing)
         output = model.integrate(t_span=t_span, y0=y0, method=method, kwargs=solver_kwargs)
         return "done", output, None
     except Exception as exc:
@@ -171,9 +215,9 @@ class Sweep:
     ----------
     catalog : pandas.DataFrame
         One row per combination: ``run_id``, one column per swept axis
-        (forcing axes show each `Forcing`'s ``label``, not its repr), and a
-        ``status`` column (``pending``/``done``/``error``). Never holds
-        output objects -- look those up with `get`.
+        (forcing and registered-forcing axes show the `Forcing`'s ``label``,
+        not its repr), and a ``status`` column (``pending``/``done``/``error``).
+        Never holds output objects -- look those up with `get`.
     """
 
     def __init__(self, spec: SweepSpec):
@@ -206,8 +250,10 @@ class Sweep:
 
         param_keys = set(probe.param_values.keys())
         ctor_keys = set(inspect.signature(model_cls.__init__).parameters) - {"self"}
+        state_keys = set(probe.state_variables_names)
 
         axes = {}
+        forcing_spec_used = set()
         for key, raw_values in spec.sweep.items():
             values = list(raw_values)
             if not values:
@@ -215,7 +261,25 @@ class Sweep:
 
             if _is_forcing_axis(values):
                 self._validate_forcing_labels(key, values)
-                axes[key] = ("forcing", values)
+                if key in spec.forcing_spec:
+                    if not (key in param_keys or key in state_keys):
+                        valid = sorted(param_keys | state_keys)
+                        raise ValueError(
+                            f"forcing_spec key '{key}': not in param_values and not a "
+                            f"state variable of {model_cls.__name__}. Valid targets: {valid}"
+                        )
+                    axes[key] = ("registered_forcing", values)
+                    forcing_spec_used.add(key)
+                elif key in state_keys and key not in ctor_keys:
+                    raise ValueError(
+                        f"Sweep axis '{key}' targets a state variable, which has no "
+                        f"constructor-keyword equivalent -- add an entry for '{key}' to "
+                        f"SweepSpec.forcing_spec (e.g. {{'attachment_style': 'additive', "
+                        f"'timing': 'pre'}}) so it's applied via model.register_forcing() "
+                        f"instead of passed to the constructor."
+                    )
+                else:
+                    axes[key] = ("forcing", values)
             elif key in param_keys:
                 # A key valid both as a param_values entry AND a constructor
                 # kwarg (true of every current model_critter) resolves to
@@ -223,12 +287,35 @@ class Sweep:
                 axes[key] = ("parameter", values)
             elif key in ctor_keys:
                 axes[key] = ("configuration", values)
+            elif key in state_keys:
+                raise ValueError(
+                    f"Sweep axis '{key}' targets a state variable, which has no "
+                    f"constructor-keyword equivalent -- its values must be `Forcing` "
+                    f"instances, with a matching entry in SweepSpec.forcing_spec, so "
+                    f"it's applied via model.register_forcing() instead of passed to "
+                    f"the constructor."
+                )
             else:
                 valid = sorted(param_keys | ctor_keys)
                 raise ValueError(
                     f"Unknown sweep key '{key}': not a Forcing-valued axis, not in "
                     f"param_values, and not a constructor keyword of {model_cls.__name__}. "
                     f"Valid keys: {valid}"
+                )
+
+        unused = set(spec.forcing_spec) - forcing_spec_used
+        if unused:
+            raise ValueError(
+                f"forcing_spec key(s) {sorted(unused)} don't match any Forcing-valued "
+                f"'sweep' axis. Every forcing_spec key must also be a 'sweep' key whose "
+                f"values are all Forcing instances."
+            )
+        for key, attach_kwargs in spec.forcing_spec.items():
+            bad = set(attach_kwargs) - _FORCING_SPEC_SUBKEYS
+            if bad:
+                raise ValueError(
+                    f"forcing_spec['{key}'] has unknown key(s) {sorted(bad)}; only "
+                    f"{sorted(_FORCING_SPEC_SUBKEYS)} are forwarded to register_forcing()."
                 )
 
         if _is_swept_shape(spec.y0):
@@ -269,7 +356,7 @@ class Sweep:
             row = {"run_id": run_id, "status": "pending"}
             for key, value in combo.items():
                 kind = self._axes[key][0]
-                row[key] = value.label if kind == "forcing" else value
+                row[key] = value.label if kind in ("forcing", "registered_forcing") else value
             rows.append(row)
         return pd.DataFrame(rows, columns=["run_id", *keys, "status"])
 
@@ -291,13 +378,18 @@ class Sweep:
     def _run_args(self, run_id):
         combo = self._combos[run_id]
         model_kwargs = {
-            **{k: v for k, v in combo.items() if self._axes[k][0] != "run_config"},
+            **{k: v for k, v in combo.items()
+               if self._axes[k][0] not in ("run_config", "registered_forcing")},
             **self.spec.base_kwargs,
         }
+        registered_forcings = [
+            (k, v, self.spec.forcing_spec[k].get("attachment_style"), self.spec.forcing_spec[k].get("timing"))
+            for k, v in combo.items() if self._axes[k][0] == "registered_forcing"
+        ]
         t_span = combo.get("t_span", self.spec.t_span)
         y0 = list(combo["y0"]) if "y0" in combo else self.spec.y0
         method = combo.get("method", self.spec.method)
-        return model_kwargs, t_span, y0, method
+        return model_kwargs, t_span, y0, method, registered_forcings
 
     def _store_run_result(self, run_id, status, output, error):
         mask = self.catalog["run_id"] == run_id
@@ -350,10 +442,10 @@ class Sweep:
 
         if n_jobs == 1:
             for run_id in pending:
-                model_kwargs, t_span, y0, method = self._run_args(run_id)
+                model_kwargs, t_span, y0, method, registered_forcings = self._run_args(run_id)
                 status, output, error = _run_one(
                     self.spec.model_cls, model_kwargs, t_span, y0, method,
-                    self.spec.solver_kwargs or None,
+                    self.spec.solver_kwargs or None, registered_forcings,
                 )
                 self._store_run_result(run_id, status, output, error)
         else:
@@ -361,9 +453,9 @@ class Sweep:
             outcomes = Parallel(n_jobs=n_jobs, backend="loky")(
                 delayed(_run_one)(
                     self.spec.model_cls, model_kwargs, t_span, y0, method,
-                    self.spec.solver_kwargs or None,
+                    self.spec.solver_kwargs or None, registered_forcings,
                 )
-                for model_kwargs, t_span, y0, method in all_args
+                for model_kwargs, t_span, y0, method, registered_forcings in all_args
             )
             for run_id, (status, output, error) in zip(pending, outcomes):
                 self._store_run_result(run_id, status, output, error)
