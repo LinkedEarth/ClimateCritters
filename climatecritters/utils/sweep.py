@@ -55,10 +55,12 @@ from __future__ import annotations
 import hashlib
 import inspect
 import itertools
+import pickle
 from dataclasses import dataclass, field
 from typing import Any
 
 import pandas as pd
+from joblib import Parallel, delayed
 
 from climatecritters.core.forcing import Forcing
 
@@ -135,6 +137,25 @@ def _combo_hash(combo, axes):
     parts = [_combo_token(k, combo[k], axes[k][0]) for k in sorted(combo)]
     digest = hashlib.sha1("|".join(parts).encode()).hexdigest()
     return digest[:12]
+
+
+def _run_one(model_cls, model_kwargs, t_span, y0, method, solver_kwargs):
+    """Run a single combination; never raises -- failures come back as data.
+
+    A module-level function (not a `Sweep` method) so `joblib.Parallel`'s
+    ``loky`` backend can ship it to a worker process: ``loky`` pickles work
+    with `cloudpickle`, which (unlike plain pickle) can serialize a
+    `Forcing` built from a `ForcingSequence`, since ``model_kwargs`` may
+    carry one as a forcing-axis value. Catching the exception here, rather
+    than letting it propagate, keeps one bad combination from aborting the
+    whole batch -- matching `Sweep.submit`'s sequential-path behavior.
+    """
+    try:
+        model = model_cls(**model_kwargs)
+        output = model.integrate(t_span=t_span, y0=y0, method=method, kwargs=solver_kwargs)
+        return "done", output, None
+    except Exception as exc:
+        return "error", None, str(exc)
 
 
 class Sweep:
@@ -265,7 +286,28 @@ class Sweep:
     # ------------------------------------------------------------------ #
     # execution
     # ------------------------------------------------------------------ #
-    def submit(self, ids_or_df=None, rerun: bool = False) -> "Sweep":
+    def _run_args(self, run_id):
+        combo = self._combos[run_id]
+        model_kwargs = {
+            **{k: v for k, v in combo.items() if self._axes[k][0] != "run_config"},
+            **self.spec.base_kwargs,
+        }
+        t_span = combo.get("t_span", self.spec.t_span)
+        y0 = list(combo["y0"]) if "y0" in combo else self.spec.y0
+        method = combo.get("method", self.spec.method)
+        return model_kwargs, t_span, y0, method
+
+    def _store_run_result(self, run_id, status, output, error):
+        mask = self.catalog["run_id"] == run_id
+        if status == "done":
+            self._results[run_id] = output
+            self.catalog.loc[mask, "status"] = "done"
+        else:
+            self._results.pop(run_id, None)
+            self.catalog.loc[mask, "status"] = "error"
+            self.catalog.loc[mask, "error"] = error
+
+    def submit(self, ids_or_df=None, rerun: bool = False, n_jobs: int = 1) -> "Sweep":
         """Run any requested combination not already stored.
 
         Parameters
@@ -278,37 +320,51 @@ class Sweep:
             If True, recompute the given ids even if already stored. Never
             drops results for ids not included in this call -- the results
             store only ever grows.
+        n_jobs : int, default 1
+            Number of worker processes. 1 (the default) runs sequentially
+            in-process, unchanged from before. Any other value (e.g. -1 for
+            all cores) runs combinations concurrently via
+            ``joblib.Parallel``'s ``loky`` backend, which ships work to
+            worker processes with `cloudpickle` rather than plain pickle --
+            needed because a combination's kwargs may carry a `Forcing`
+            built from a `ForcingSequence`, which plain pickle can't
+            serialize (see `_run_one`).
 
         Returns
         -------
         Sweep
             ``self``, for chaining.
         """
+        pending = []
         for run_id in self._normalize_ids(ids_or_df):
             if run_id not in self._combos:
                 raise KeyError(f"Unknown run_id {run_id!r} -- not in this Sweep's catalog.")
             if run_id in self._results and not rerun:
                 continue
-            combo = self._combos[run_id]
-            model_kwargs = {
-                **{k: v for k, v in combo.items() if self._axes[k][0] != "run_config"},
-                **self.spec.base_kwargs,
-            }
-            t_span = combo.get("t_span", self.spec.t_span)
-            y0 = list(combo["y0"]) if "y0" in combo else self.spec.y0
-            method = combo.get("method", self.spec.method)
-            mask = self.catalog["run_id"] == run_id
-            try:
-                model = self.spec.model_cls(**model_kwargs)
-                self._results[run_id] = model.integrate(
-                    t_span=t_span, y0=y0, method=method,
-                    kwargs=(self.spec.solver_kwargs or None),
+            pending.append(run_id)
+
+        if not pending:
+            return self
+
+        if n_jobs == 1:
+            for run_id in pending:
+                model_kwargs, t_span, y0, method = self._run_args(run_id)
+                status, output, error = _run_one(
+                    self.spec.model_cls, model_kwargs, t_span, y0, method,
+                    self.spec.solver_kwargs or None,
                 )
-                self.catalog.loc[mask, "status"] = "done"
-            except Exception as exc:
-                self._results.pop(run_id, None)
-                self.catalog.loc[mask, "status"] = "error"
-                self.catalog.loc[mask, "error"] = str(exc)
+                self._store_run_result(run_id, status, output, error)
+        else:
+            all_args = [self._run_args(run_id) for run_id in pending]
+            outcomes = Parallel(n_jobs=n_jobs, backend="loky")(
+                delayed(_run_one)(
+                    self.spec.model_cls, model_kwargs, t_span, y0, method,
+                    self.spec.solver_kwargs or None,
+                )
+                for model_kwargs, t_span, y0, method in all_args
+            )
+            for run_id, (status, output, error) in zip(pending, outcomes):
+                self._store_run_result(run_id, status, output, error)
         return self
 
     def get(self, ids_or_df=None) -> dict:
@@ -347,6 +403,46 @@ class Sweep:
         new._results = dict({k: v for k, v in self._results.items() if k in ids})
         new.catalog = self.catalog[self.catalog["run_id"].isin(ids)].reset_index(drop=True).copy()
         return new
+
+    # ------------------------------------------------------------------ #
+    # persistence
+    # ------------------------------------------------------------------ #
+    def save_results(self, path) -> None:
+        """Pickle this sweep's results store (``run_id -> Output``) to disk.
+
+        Only the results store is saved -- never ``spec`` or ``catalog``.
+        A `Forcing` built from a `ForcingSequence` (e.g. via
+        `Forcing.from_sequence`) closes over a locally-defined function to
+        evaluate itself, which plain pickle cannot serialize; `SweepSpec`
+        and the catalog can hold such `Forcing` instances, so they are never
+        included here. `Output` objects hold no such closures and pickle
+        cleanly. Rebuild the `Sweep` from the same `SweepSpec` (cheap and
+        deterministic -- it re-runs no integrations) and call `load_results`
+        to restore previously computed results into it.
+        """
+        with open(path, "wb") as fh:
+            pickle.dump(self._results, fh, protocol=pickle.HIGHEST_PROTOCOL)
+
+    def load_results(self, path) -> "Sweep":
+        """Load results previously saved with `save_results` into this Sweep.
+
+        Only ``run_id``s that exist in this Sweep's own catalog are
+        accepted; anything else is silently skipped, so loading results
+        saved under a different `SweepSpec` (different axis values) can't
+        contaminate this Sweep with stale or mismatched results.
+
+        Returns
+        -------
+        Sweep
+            ``self``, for chaining.
+        """
+        with open(path, "rb") as fh:
+            loaded = pickle.load(fh)
+        for run_id, output in loaded.items():
+            if run_id in self._combos:
+                self._results[run_id] = output
+                self.catalog.loc[self.catalog["run_id"] == run_id, "status"] = "done"
+        return self
 
     def __len__(self):
         return len(self._combos)

@@ -15,11 +15,17 @@ Organised in tiers:
 4. filter() -- non-destructive, independent copies.
 5. Validation errors -- unknown key, missing/duplicate forcing labels,
    reserved run-config key collision.
+6. Persistence -- save_results()/load_results() round-trip, including a
+   ForcingSequence-compiled forcing axis (the case plain pickle of the whole
+   Sweep can't handle, since that `Forcing`'s eval closes over a locally
+   defined function); unknown run_ids are ignored on load.
 """
+import pickle
+
 import numpy as np
 import pytest
 
-from climatecritters.core.forcing import Forcing
+from climatecritters.core.forcing import Forcing, Hold, Ramp
 from climatecritters.core.model import Model
 from climatecritters.model_critters.stommel import Stommel
 from climatecritters.utils.sweep import Sweep, SweepSpec
@@ -169,6 +175,62 @@ class TestExecution:
         sweep.submit()
         assert len(sweep.get()) == len(sweep)
 
+    def test_submit_n_jobs_parallel_matches_sequential(self):
+        spec = SweepSpec(
+            model_cls=Stommel, sweep={"E": [0.2, 0.25, 0.3, 0.35]},
+            t_span=(0, 10), y0=[1.0, 0.0], base_kwargs=BISTABLE_KWARGS,
+            solver_kwargs={"rtol": 1e-8, "atol": 1e-10},
+        )
+        sequential = Sweep(spec)
+        sequential.submit()
+        parallel = Sweep(spec)
+        parallel.submit(n_jobs=2)
+
+        assert set(parallel.get()) == set(sequential.get())
+        assert all(parallel.catalog["status"] == "done")
+        for run_id, output in sequential.get().items():
+            np.testing.assert_allclose(
+                output.diagnostic_variables["q"],
+                parallel.get()[run_id].diagnostic_variables["q"],
+            )
+
+    def test_submit_n_jobs_parallel_handles_forcing_axis(self):
+        # Forcing.from_sequence closes over a locally defined function (see
+        # TestPersistence._sequence_forcing_spec) -- plain multiprocessing
+        # pickling would choke shipping this to a worker. loky ships work
+        # with cloudpickle instead, which handles it.
+        ramps = [
+            Forcing.from_sequence(
+                [Hold(duration=1.0, value=0.2), Ramp(duration=d, y0=0.2, yf=0.35)],
+                label=f"ramp_{d}",
+            )
+            for d in (2.0, 5.0, 8.0)
+        ]
+        spec = SweepSpec(
+            model_cls=Stommel, sweep={"E": ramps},
+            t_span=(0, 10), y0=[1.0, 0.0], base_kwargs=BISTABLE_KWARGS,
+        )
+        sweep = Sweep(spec)
+        sweep.submit(n_jobs=2)
+        assert len(sweep.get()) == len(sweep)
+        assert all(sweep.catalog["status"] == "done")
+
+    def test_submit_n_jobs_parallel_isolates_errors(self):
+        spec = SweepSpec(
+            model_cls=Stommel, sweep={"E": [0.2, 0.3]},
+            t_span=(0, 10), y0=[1.0, 0.0], method=["RK45", "NOT_A_METHOD"],
+            base_kwargs=BISTABLE_KWARGS,
+        )
+        sweep = Sweep(spec)
+        sweep.submit(n_jobs=2)
+
+        statuses = set(sweep.catalog["status"])
+        assert statuses == {"done", "error"}
+        good_ids = sweep.catalog.loc[sweep.catalog["status"] == "done", "run_id"]
+        bad_ids = sweep.catalog.loc[sweep.catalog["status"] == "error", "run_id"]
+        assert set(sweep.get()) == set(good_ids)
+        assert all(sweep.catalog.loc[sweep.catalog["run_id"].isin(bad_ids), "error"].notna())
+
     def test_get_omits_not_yet_done(self):
         spec = SweepSpec(
             model_cls=Stommel, sweep={"E": [0.2, 0.3]},
@@ -221,6 +283,66 @@ class TestFilter:
         candidate = sweep.filter(sweep.catalog[sweep.catalog["E"] == 0.2])
         assert len(candidate) == 1
         assert all(candidate.catalog["status"] == "pending")
+
+
+class TestPersistence:
+    def _sequence_forcing_spec(self):
+        # A ForcingSequence-compiled Forcing's eval closes over a locally
+        # defined function (Forcing._from_compiled's `_forcing_func`), which
+        # plain pickle cannot serialize -- the reason save_results() only
+        # ever pickles the results store, never `spec` or `catalog`.
+        ramps = [
+            Forcing.from_sequence(
+                [Hold(duration=1.0, value=0.2), Ramp(duration=d, y0=0.2, yf=0.35)],
+                label=f"ramp_{d}",
+            )
+            for d in (2.0, 5.0)
+        ]
+        with pytest.raises(pickle.PicklingError):
+            pickle.dumps(ramps[0])
+        return SweepSpec(
+            model_cls=Stommel, sweep={"E": ramps},
+            t_span=(0, 10), y0=[1.0, 0.0], base_kwargs=BISTABLE_KWARGS,
+        )
+
+    def test_save_and_load_results_roundtrip(self, tmp_path):
+        spec = self._sequence_forcing_spec()
+        sweep = Sweep(spec)
+        sweep.submit()
+        path = tmp_path / "results.pkl"
+        sweep.save_results(path)
+
+        reloaded = Sweep(spec)  # fresh Sweep, same spec, nothing submitted
+        assert reloaded.get() == {}
+        reloaded.load_results(path)
+
+        assert set(reloaded.get()) == set(sweep.get())
+        assert all(reloaded.catalog["status"] == "done")
+        for run_id, output in sweep.get().items():
+            np.testing.assert_array_equal(
+                output.diagnostic_variables["q"],
+                reloaded.get()[run_id].diagnostic_variables["q"],
+            )
+
+    def test_load_results_ignores_unknown_run_ids(self, tmp_path):
+        spec = SweepSpec(
+            model_cls=Stommel, sweep={"E": [0.2, 0.25, 0.3]},
+            t_span=(0, 10), y0=[1.0, 0.0], base_kwargs=BISTABLE_KWARGS,
+        )
+        sweep = Sweep(spec)
+        sweep.submit()
+        path = tmp_path / "results.pkl"
+        sweep.save_results(path)
+
+        narrower_spec = SweepSpec(
+            model_cls=Stommel, sweep={"E": [0.2, 0.25]},
+            t_span=(0, 10), y0=[1.0, 0.0], base_kwargs=BISTABLE_KWARGS,
+        )
+        narrower = Sweep(narrower_spec)
+        narrower.load_results(path)
+
+        assert len(narrower.get()) == 2
+        assert set(narrower.get()) == set(narrower.catalog["run_id"])
 
 
 class TestValidationErrors:
