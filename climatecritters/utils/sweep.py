@@ -68,6 +68,7 @@ from climatecritters.core.forcing import Forcing
 __all__ = [
     'SweepSpec',
     'Sweep',
+    'extract_metrics',
 ]
 
 
@@ -472,3 +473,38 @@ class Sweep:
     def __repr__(self):
         done = sum(1 for s in self.catalog["status"] if s == "done")
         return f"Sweep({len(self)} combos, {done} done, axes={list(self._axes)})"
+
+
+def extract_metrics(sweep: Sweep, metric_fn, ids_or_df=None) -> pd.DataFrame:
+    """Compute per-run scalar metrics and left-join them onto a copy of ``sweep.catalog``.
+
+    A standalone function, not a `Sweep` method -- it reads `sweep.get()` and
+    `sweep.catalog` but never mutates either, keeping the enriched table a new
+    object rather than a stored-catalog mutation (consistent with how
+    `Sweep.filter` already works). A caller who wants the metrics to stick --
+    e.g. so a plotting tool can use one as a hue column -- reassigns
+    ``sweep.catalog`` to the returned frame explicitly.
+
+    Parameters
+    ----------
+    sweep : Sweep
+    metric_fn : callable
+        ``Output -> dict`` of metric name -> scalar value, called once per
+        stored result.
+    ids_or_df : pandas.DataFrame, list of str, str, or None
+        Which combinations to compute metrics for -- same accepted forms as
+        `Sweep.submit`/`Sweep.get`. ``None`` (default) means every combination
+        that has a stored result.
+
+    Returns
+    -------
+    pandas.DataFrame
+        A copy of ``sweep.catalog`` with one new column per key `metric_fn`
+        returns, populated only for rows with a stored result -- anything
+        pending, errored, or not requested is left as ``NaN``.
+    """
+    results = sweep.get(ids_or_df)
+    if not results:
+        return sweep.catalog.copy()
+    rows = [{"run_id": run_id, **metric_fn(output)} for run_id, output in results.items()]
+    return sweep.catalog.merge(pd.DataFrame(rows), on="run_id", how="left")

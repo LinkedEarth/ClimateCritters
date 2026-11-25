@@ -19,6 +19,8 @@ Organised in tiers:
    ForcingSequence-compiled forcing axis (the case plain pickle of the whole
    Sweep can't handle, since that `Forcing`'s eval closes over a locally
    defined function); unknown run_ids are ignored on load.
+7. Metric extraction -- extract_metrics() left-joins computed columns onto a
+   catalog copy without mutating the Sweep; NaN for unrequested/missing ids.
 """
 import pickle
 
@@ -28,7 +30,7 @@ import pytest
 from climatecritters.core.forcing import Forcing, Hold, Ramp
 from climatecritters.core.model import Model
 from climatecritters.model_critters.stommel import Stommel
-from climatecritters.utils.sweep import Sweep, SweepSpec
+from climatecritters.utils.sweep import Sweep, SweepSpec, extract_metrics
 
 BISTABLE_KWARGS = {"lambda_T": 5.0, "lambda_S": 0.2}
 
@@ -370,6 +372,58 @@ class TestPersistence:
                 output.diagnostic_variables["q"],
                 reloaded.get()[run_id].diagnostic_variables["q"],
             )
+
+
+class TestMetricExtraction:
+    def _spec(self):
+        return SweepSpec(
+            model_cls=Stommel, sweep={"E": [0.2, 0.25, 0.3]},
+            t_span=(0, 10), y0=[1.0, 0.0], base_kwargs=BISTABLE_KWARGS,
+        )
+
+    def test_joins_metric_columns_without_mutating_sweep(self):
+        sweep = Sweep(self._spec())
+        sweep.submit()
+        original_catalog = sweep.catalog.copy()
+
+        enriched = extract_metrics(sweep, lambda output: {"q_final": output.diagnostic_variables["q"][-1]})
+
+        assert "q_final" in enriched.columns
+        assert "q_final" not in sweep.catalog.columns
+        assert sweep.catalog.equals(original_catalog)
+        for run_id, output in sweep.get().items():
+            row = enriched.loc[enriched["run_id"] == run_id].iloc[0]
+            assert row["q_final"] == output.diagnostic_variables["q"][-1]
+
+    def test_multiple_metric_keys(self):
+        sweep = Sweep(self._spec())
+        sweep.submit()
+
+        def metric_fn(output):
+            q = output.diagnostic_variables["q"]
+            return {"q_final": q[-1], "branch": "on" if q[-1] > 0 else "off"}
+
+        enriched = extract_metrics(sweep, metric_fn)
+        assert set(enriched["branch"].unique()) <= {"on", "off"}
+        assert len(enriched) == len(sweep.catalog)
+
+    def test_unrequested_or_missing_rows_are_nan(self):
+        sweep = Sweep(self._spec())
+        ids = list(sweep.catalog["run_id"])
+        sweep.submit(ids[:-1])  # leave the last combination un-submitted
+
+        enriched = extract_metrics(sweep, lambda output: {"q_final": output.diagnostic_variables["q"][-1]})
+        missing_row = enriched.loc[enriched["run_id"] == ids[-1]].iloc[0]
+        assert np.isnan(missing_row["q_final"])
+
+        subset_enriched = extract_metrics(sweep, lambda output: {"q_final": 0.0}, ids_or_df=ids[:1])
+        assert subset_enriched.loc[subset_enriched["run_id"] == ids[1], "q_final"].isna().all()
+
+    def test_no_stored_results_returns_catalog_copy(self):
+        sweep = Sweep(self._spec())
+        enriched = extract_metrics(sweep, lambda output: {"q_final": 0.0})
+        assert list(enriched.columns) == list(sweep.catalog.columns)
+        assert enriched is not sweep.catalog
 
 
 class TestValidationErrors:
