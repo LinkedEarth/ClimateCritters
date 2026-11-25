@@ -52,6 +52,7 @@ output objects; those live in the results store, looked up by ``run_id``.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import inspect
 import itertools
@@ -407,7 +408,7 @@ class Sweep:
     # ------------------------------------------------------------------ #
     # persistence
     # ------------------------------------------------------------------ #
-    def save_results(self, path) -> None:
+    def save_results(self, path, drop_dense_solution: bool = False) -> None:
         """Pickle this sweep's results store (``run_id -> Output``) to disk.
 
         Only the results store is saved -- never ``spec`` or ``catalog``.
@@ -419,9 +420,30 @@ class Sweep:
         cleanly. Rebuild the `Sweep` from the same `SweepSpec` (cheap and
         deterministic -- it re-runs no integrations) and call `load_results`
         to restore previously computed results into it.
+
+        Parameters
+        ----------
+        drop_dense_solution : bool, default False
+            If True, each `Output`'s ``solution`` (the raw solver return,
+            kept around for `Output.reframe_time_axis`'s dense-output path)
+            is dropped before pickling -- it alone can be an order of
+            magnitude larger than everything else in an `Output` combined
+            (the dense interpolant stores per-step polynomial coefficients),
+            for a capability most callers never use. The in-memory results
+            store is untouched either way; this only affects what gets
+            written to ``path``. A reloaded `Output` still has correct
+            ``time``/``state_variables``/``diagnostic_variables``, just no
+            dense-output resampling.
         """
+        to_dump = self._results
+        if drop_dense_solution:
+            to_dump = {}
+            for run_id, output in self._results.items():
+                trimmed = copy.copy(output)
+                trimmed.solution = None
+                to_dump[run_id] = trimmed
         with open(path, "wb") as fh:
-            pickle.dump(self._results, fh, protocol=pickle.HIGHEST_PROTOCOL)
+            pickle.dump(to_dump, fh, protocol=pickle.HIGHEST_PROTOCOL)
 
     def load_results(self, path) -> "Sweep":
         """Load results previously saved with `save_results` into this Sweep.

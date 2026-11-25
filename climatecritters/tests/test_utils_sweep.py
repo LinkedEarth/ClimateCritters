@@ -344,6 +344,33 @@ class TestPersistence:
         assert len(narrower.get()) == 2
         assert set(narrower.get()) == set(narrower.catalog["run_id"])
 
+    def test_save_results_drop_dense_solution_shrinks_file_and_keeps_data(self, tmp_path):
+        spec = SweepSpec(
+            model_cls=Stommel, sweep={"E": [0.2, 0.25, 0.3]},
+            t_span=(0, 10), y0=[1.0, 0.0], base_kwargs=BISTABLE_KWARGS,
+        )
+        sweep = Sweep(spec)
+        sweep.submit()
+        assert all(output.solution is not None for output in sweep.get().values())
+
+        full_path = tmp_path / "full.pkl"
+        trimmed_path = tmp_path / "trimmed.pkl"
+        sweep.save_results(full_path)
+        sweep.save_results(trimmed_path, drop_dense_solution=True)
+
+        assert trimmed_path.stat().st_size < full_path.stat().st_size
+        # save_results must not mutate the live, in-memory results store.
+        assert all(output.solution is not None for output in sweep.get().values())
+
+        reloaded = Sweep(spec)
+        reloaded.load_results(trimmed_path)
+        assert all(output.solution is None for output in reloaded.get().values())
+        for run_id, output in sweep.get().items():
+            np.testing.assert_array_equal(
+                output.diagnostic_variables["q"],
+                reloaded.get()[run_id].diagnostic_variables["q"],
+            )
+
 
 class TestValidationErrors:
     def _spec(self, **overrides):
