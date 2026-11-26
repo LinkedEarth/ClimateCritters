@@ -28,6 +28,11 @@ Organised in tiers:
    unknown attachment_style/timing sub-keys, distinct-label validation,
    leaving a key out keeps the pre-existing constructor-kwarg behavior, and
    the parallel (n_jobs) execution path.
+9. forcing_spec targets -- tuple-valued axes (correlated forcings for several
+   targets from one combo, zipped against an explicit 'targets' list rather
+   than crossed as independent axes): registers each target, matches manual
+   register_forcing() calls, the no-forcing_spec/missing-targets/length-
+   mismatch errors, and combined-label distinctness.
 """
 import pickle
 
@@ -491,7 +496,7 @@ class TestForcingSpecAttachment:
             forcing_spec={"not_a_real_target": {"attachment_style": "additive", "timing": "pre"}},
             t_span=(0, 10), y0=[1.0, 0.0], base_kwargs=BISTABLE_KWARGS,
         )
-        with pytest.raises(ValueError, match="forcing_spec key"):
+        with pytest.raises(ValueError, match=r"forcing_spec\['not_a_real_target'\]\['targets'\]"):
             Sweep(spec)
 
     def test_forcing_spec_key_without_matching_sweep_axis_raises(self):
@@ -553,6 +558,99 @@ class TestForcingSpecAttachment:
             np.testing.assert_allclose(
                 output.diagnostic_variables["q"], parallel.get()[run_id].diagnostic_variables["q"],
             )
+
+
+class TestForcingSpecTargets:
+    """Tuple-valued forcing axes -- correlated forcings for multiple targets
+    from one combo (e.g. two noise signals derived from the same seed),
+    zipped against an explicit forcing_spec['targets'] list rather than
+    crossed as independent axes."""
+
+    def test_tuple_axis_registers_each_target(self):
+        pairs = [
+            (Forcing(lambda t: 0.01, label="s0"), Forcing(lambda t: -0.01, label="t0")),
+            (Forcing(lambda t: 0.05, label="s1"), Forcing(lambda t: -0.05, label="t1")),
+        ]
+        spec = SweepSpec(
+            model_cls=Stommel, sweep={"noise": pairs},
+            forcing_spec={"noise": {"targets": ("S", "T"), "attachment_style": "additive", "timing": "pre"}},
+            t_span=(0, 10), y0=[1.0, 0.0], base_kwargs=BISTABLE_KWARGS,
+        )
+        sweep = Sweep(spec)
+        assert sweep._axes["noise"][0] == "registered_forcing"
+        assert set(sweep.catalog["noise"]) == {"s0+t0", "s1+t1"}
+        sweep.submit()
+        assert all(sweep.catalog["status"] == "done")
+
+        row0 = sweep.catalog.loc[sweep.catalog["noise"] == "s0+t0", "run_id"].iloc[0]
+        row1 = sweep.catalog.loc[sweep.catalog["noise"] == "s1+t1", "run_id"].iloc[0]
+        out0, out1 = sweep.get(row0)[row0], sweep.get(row1)[row1]
+        assert not np.isclose(out0.state_variables["S"][-1], out1.state_variables["S"][-1])
+
+    def test_tuple_axis_matches_manual_register_forcing_calls(self):
+        s_forcing = Forcing(lambda t: 0.1, label="s")
+        t_forcing = Forcing(lambda t: -0.1, label="t")
+        spec = SweepSpec(
+            model_cls=Stommel, sweep={"noise": [(s_forcing, t_forcing)]},
+            forcing_spec={"noise": {"targets": ("S", "T"), "attachment_style": "additive", "timing": "pre"}},
+            t_span=(0, 10), y0=[1.0, 0.0], base_kwargs=BISTABLE_KWARGS,
+        )
+        sweep = Sweep(spec)
+        sweep.submit()
+        run_id = sweep.catalog["run_id"].iloc[0]
+        swept_output = sweep.get(run_id)[run_id]
+
+        manual = Stommel(**BISTABLE_KWARGS)
+        manual.register_forcing("S", s_forcing, attachment_style="additive", timing="pre")
+        manual.register_forcing("T", t_forcing, attachment_style="additive", timing="pre")
+        manual_output = manual.integrate(t_span=(0, 10), y0=[1.0, 0.0], method="RK45")
+
+        np.testing.assert_array_equal(
+            swept_output.diagnostic_variables["q"], manual_output.diagnostic_variables["q"]
+        )
+
+    def test_tuple_axis_without_forcing_spec_raises(self):
+        pairs = [(Forcing(lambda t: 0.1, label="s"), Forcing(lambda t: -0.1, label="t"))]
+        spec = SweepSpec(
+            model_cls=Stommel, sweep={"noise": pairs},
+            t_span=(0, 10), y0=[1.0, 0.0], base_kwargs=BISTABLE_KWARGS,
+        )
+        with pytest.raises(ValueError, match="tuples of Forcing"):
+            Sweep(spec)
+
+    def test_tuple_axis_missing_targets_raises(self):
+        pairs = [(Forcing(lambda t: 0.1, label="s"), Forcing(lambda t: -0.1, label="t"))]
+        spec = SweepSpec(
+            model_cls=Stommel, sweep={"noise": pairs},
+            forcing_spec={"noise": {"attachment_style": "additive", "timing": "pre"}},
+            t_span=(0, 10), y0=[1.0, 0.0], base_kwargs=BISTABLE_KWARGS,
+        )
+        with pytest.raises(ValueError, match="'targets' is required"):
+            Sweep(spec)
+
+    def test_tuple_axis_targets_length_mismatch_raises(self):
+        pairs = [(Forcing(lambda t: 0.1, label="s"), Forcing(lambda t: -0.1, label="t"))]
+        spec = SweepSpec(
+            model_cls=Stommel, sweep={"noise": pairs},
+            forcing_spec={"noise": {"targets": ("S",), "attachment_style": "additive", "timing": "pre"}},
+            t_span=(0, 10), y0=[1.0, 0.0], base_kwargs=BISTABLE_KWARGS,
+        )
+        with pytest.raises(ValueError, match="must match"):
+            Sweep(spec)
+
+    def test_tuple_axis_combined_label_requires_distinctness(self):
+        shared_s = Forcing(lambda t: 0.1, label="shared_s")
+        pairs = [
+            (shared_s, Forcing(lambda t: -0.1, label="t_a")),
+            (shared_s, Forcing(lambda t: -0.2, label="t_b")),
+        ]
+        spec = SweepSpec(
+            model_cls=Stommel, sweep={"noise": pairs},
+            forcing_spec={"noise": {"targets": ("S", "T"), "attachment_style": "additive", "timing": "pre"}},
+            t_span=(0, 10), y0=[1.0, 0.0], base_kwargs=BISTABLE_KWARGS,
+        )
+        sweep = Sweep(spec)  # combined labels "shared_s+t_a" / "shared_s+t_b" are distinct -> fine
+        assert len(sweep) == 2
 
 
 class TestValidationErrors:

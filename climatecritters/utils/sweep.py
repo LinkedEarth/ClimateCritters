@@ -39,14 +39,25 @@ express anything `register_forcing` can: additive composition on top of a
 base value, or any forcing on a *state* variable (state variables have no
 constructor-keyword equivalent at all). For those, name the axis's key in
 `SweepSpec.forcing_spec` instead -- a key present there routes that axis
-through `model.register_forcing(key, forcing, **forcing_spec[key])` on each
-freshly constructed instance, right before `integrate()`, instead of passing
-it to the constructor. `forcing_spec[key]` is a plain dict of
-``attachment_style``/``timing`` kwargs (either may be omitted; `register_forcing`
-resolves its own defaults from whatever's given, e.g. timing is forced to
-``"pre"`` for a parameter, required for additive state); the axis's *values*
-stay ordinary `Forcing` objects either way -- only the key's presence in
-`forcing_spec` changes how they're applied, never their own shape or type.
+through `model.register_forcing(target, forcing, attachment_style=..., timing=...)`
+on each freshly constructed instance, right before `integrate()`, instead of
+passing it to the constructor. `forcing_spec[key]` is a plain dict of
+``attachment_style``/``timing``/``targets`` (every one optional): attachment_style
+and timing are forwarded as-is (`register_forcing` resolves its own defaults
+from whatever's given, e.g. timing forced to ``"pre"`` for a parameter,
+required for additive state); ``targets`` names which variable(s)
+`register_forcing` is called on, defaulting to ``[key]`` -- the ordinary case,
+where the axis key already *is* the target's name.
+
+An axis's values are ordinarily bare `Forcing` instances (one `register_forcing`
+call per combo), but may instead be **tuples** of `Forcing` -- same length on
+every value -- when several targets need *correlated* forcings built from the
+same underlying thing (e.g. two noise signals derived from one seed). A
+tuple-valued axis always needs a `forcing_spec` entry with an explicit
+``targets`` list matching the tuple length; `Sweep` zips the tuple against
+``targets`` (one `register_forcing` call per pair) rather than crossing them
+as independent axes -- the same reason a swept `y0` is a list of whole vectors,
+not independently swept components.
 
 A model instance never holds a pending ``t_span``/``y0``/``method`` -- those
 only exist as `Model.integrate`'s call arguments -- so they live as named
@@ -123,12 +134,16 @@ class SweepSpec:
     forcing_spec : dict, optional
         Routes a `Forcing`-valued `sweep` axis through `Model.register_forcing`
         instead of the constructor. Maps ``sweep`` key -> a plain dict of
-        ``{"attachment_style": ..., "timing": ...}`` (either may be omitted;
-        `register_forcing` resolves its own defaults). A key not present here
-        keeps the default behavior: its `Forcing` values are passed straight to
-        the constructor. Required (not just permitted) for any axis targeting a
+        ``{"attachment_style": ..., "timing": ..., "targets": ...}`` (every key
+        optional; ``attachment_style``/``timing`` forward to `register_forcing`,
+        which resolves its own defaults; ``targets`` names which variable(s) to
+        call it on, defaulting to ``[key]``). A key not present here keeps the
+        default behavior: its `Forcing` values are passed straight to the
+        constructor. Required (not just permitted) for any axis targeting a
         *state* variable, since state variables have no constructor-keyword
-        equivalent at all.
+        equivalent at all -- and for any axis whose values are *tuples* of
+        `Forcing` (correlated forcings for multiple targets from one combo),
+        where ``targets`` must be given explicitly, matching the tuple length.
     """
 
     model_cls: type
@@ -159,7 +174,28 @@ def _is_forcing_axis(values):
     return len(values) > 0 and all(isinstance(v, Forcing) for v in values)
 
 
-_FORCING_SPEC_SUBKEYS = {"attachment_style", "timing"}
+def _is_forcing_tuple_axis(values):
+    """True if every value is a tuple/list of `Forcing`, all the same length
+    (>= 1) -- the shape used for correlated forcings on multiple targets."""
+    if not values or not isinstance(values[0], (tuple, list)):
+        return False
+    n = len(values[0])
+    return n > 0 and all(
+        isinstance(v, (tuple, list)) and len(v) == n and all(isinstance(f, Forcing) for f in v)
+        for v in values
+    )
+
+
+def _axis_label(value):
+    """Catalog-display / hash identity for a forcing axis value -- a plain
+    Forcing's own label, or, for a tuple-valued (multi-target) axis, its
+    elements' labels joined, so two different tuples never collide."""
+    if isinstance(value, (tuple, list)):
+        return "+".join(str(f.label) for f in value)
+    return value.label
+
+
+_FORCING_SPEC_SUBKEYS = {"attachment_style", "timing", "targets"}
 
 
 def _combo_token(key, value, kind):
@@ -168,7 +204,7 @@ def _combo_token(key, value, kind):
         # per axis -- declared once in SweepSpec.forcing_spec, not per value --
         # so, unlike the Forcing's own label, they never vary between combos and
         # don't need to be part of the hash.
-        return f"{key}={kind}:{value.label}"
+        return f"{key}={kind}:{_axis_label(value)}"
     return f"{key}={value!r}"
 
 
@@ -259,17 +295,44 @@ class Sweep:
             if not values:
                 raise ValueError(f"Sweep axis '{key}' has no values.")
 
-            if _is_forcing_axis(values):
+            is_tuple_axis = _is_forcing_tuple_axis(values)
+            if _is_forcing_axis(values) or is_tuple_axis:
                 self._validate_forcing_labels(key, values)
                 if key in spec.forcing_spec:
-                    if not (key in param_keys or key in state_keys):
+                    entry = spec.forcing_spec[key]
+                    n_values = len(values[0]) if is_tuple_axis else 1
+                    if "targets" not in entry:
+                        if is_tuple_axis:
+                            raise ValueError(
+                                f"forcing_spec['{key}']: 'targets' is required when the axis "
+                                f"holds tuples of Forcing (length {n_values}) -- name which "
+                                f"variable each position of the tuple is for."
+                            )
+                        targets = [key]
+                    else:
+                        targets = list(entry["targets"])
+                        if len(targets) != n_values:
+                            raise ValueError(
+                                f"forcing_spec['{key}']['targets'] has {len(targets)} entries "
+                                f"but the axis's values are tuples of length {n_values} -- "
+                                f"these must match."
+                            )
+                    unknown = [t for t in targets if not (t in param_keys or t in state_keys)]
+                    if unknown:
                         valid = sorted(param_keys | state_keys)
                         raise ValueError(
-                            f"forcing_spec key '{key}': not in param_values and not a "
-                            f"state variable of {model_cls.__name__}. Valid targets: {valid}"
+                            f"forcing_spec['{key}']['targets'] names {unknown}: not in "
+                            f"param_values and not a state variable of {model_cls.__name__}. "
+                            f"Valid targets: {valid}"
                         )
                     axes[key] = ("registered_forcing", values)
                     forcing_spec_used.add(key)
+                elif is_tuple_axis:
+                    raise ValueError(
+                        f"Sweep axis '{key}' holds tuples of Forcing -- these always need a "
+                        f"SweepSpec.forcing_spec entry naming 'targets' (there's no single "
+                        f"constructor keyword a tuple could be passed to)."
+                    )
                 elif key in state_keys and key not in ctor_keys:
                     raise ValueError(
                         f"Sweep axis '{key}' targets a state variable, which has no "
@@ -328,13 +391,22 @@ class Sweep:
         return axes
 
     @staticmethod
-    def _validate_forcing_labels(key, forcings):
-        labels = [f.label for f in forcings]
-        if any(label is None for label in labels):
+    def _validate_forcing_labels(key, values):
+        """Works for both plain-Forcing and tuple-of-Forcing axes: every
+        Forcing (each tuple element, for a tuple axis) needs its own label
+        set, and the axis's *combined* labels (see `_axis_label`) must be
+        distinct -- that combined string is what the catalog displays and
+        what `run_id` hashing keys off.
+        """
+        def elements(v):
+            return v if isinstance(v, (tuple, list)) else (v,)
+
+        if any(f.label is None for v in values for f in elements(v)):
             raise ValueError(
                 f"Sweep axis '{key}': every Forcing must have `label` set to be used "
                 "in a sweep (pass label=... when constructing it)."
             )
+        labels = [_axis_label(v) for v in values]
         if len(set(labels)) != len(labels):
             dupes = sorted({l for l in labels if labels.count(l) > 1})
             raise ValueError(
@@ -356,7 +428,7 @@ class Sweep:
             row = {"run_id": run_id, "status": "pending"}
             for key, value in combo.items():
                 kind = self._axes[key][0]
-                row[key] = value.label if kind in ("forcing", "registered_forcing") else value
+                row[key] = _axis_label(value) if kind in ("forcing", "registered_forcing") else value
             rows.append(row)
         return pd.DataFrame(rows, columns=["run_id", *keys, "status"])
 
@@ -382,10 +454,17 @@ class Sweep:
                if self._axes[k][0] not in ("run_config", "registered_forcing")},
             **self.spec.base_kwargs,
         }
-        registered_forcings = [
-            (k, v, self.spec.forcing_spec[k].get("attachment_style"), self.spec.forcing_spec[k].get("timing"))
-            for k, v in combo.items() if self._axes[k][0] == "registered_forcing"
-        ]
+        registered_forcings = []
+        for k, v in combo.items():
+            if self._axes[k][0] != "registered_forcing":
+                continue
+            entry = self.spec.forcing_spec[k]
+            targets = entry.get("targets", [k])
+            forcings = v if isinstance(v, (tuple, list)) else (v,)
+            for target, forcing in zip(targets, forcings):
+                registered_forcings.append(
+                    (target, forcing, entry.get("attachment_style"), entry.get("timing"))
+                )
         t_span = combo.get("t_span", self.spec.t_span)
         y0 = list(combo["y0"]) if "y0" in combo else self.spec.y0
         method = combo.get("method", self.spec.method)
