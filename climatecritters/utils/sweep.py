@@ -11,6 +11,11 @@ about.
 Two objects: `SweepSpec` is a plain, inert description of the sweep; `Sweep`
 owns everything stateful -- validating the spec against the model, building
 the combination catalog, running combinations, and storing/serving results.
+`Sweep` can be built directly from `SweepSpec`'s fields as keyword arguments
+(``Sweep(model_cls, sweep=..., t_span=..., y0=...)``), with no need to
+construct a `SweepSpec` first -- or from a `SweepSpec` built ahead of time
+(``Sweep(spec)``), when the spec itself is worth keeping around (reused,
+logged, rebuilt per batch). See `Sweep.__init__`.
 
 The `sweep` dict is flat and classified automatically by introspecting the
 model, not by the caller tagging each key:
@@ -243,9 +248,30 @@ def _run_one(model_cls, model_kwargs, t_span, y0, method, solver_kwargs, registe
 class Sweep:
     """Validates a `SweepSpec`, builds the combination catalog, and runs it.
 
+    Two ways to construct one -- both end up with the same `self.spec`:
+
+    - ``Sweep(spec)`` / ``Sweep(spec=spec)``, passing a `SweepSpec` built
+      ahead of time. Worth it when the spec itself is reused or is the thing
+      you want to save/log/pass around (e.g. a function that returns a
+      `SweepSpec` for a batch script to rebuild per batch).
+    - ``Sweep(model_cls, sweep=..., t_span=..., y0=..., ...)``, passing
+      `SweepSpec`'s fields directly as keyword arguments (`model_cls` itself
+      may be positional or keyword). `Sweep` builds the `SweepSpec`
+      internally. This is the ordinary path -- no need to learn `SweepSpec`
+      at all to create and `submit()` a sweep.
+
     Parameters
     ----------
-    spec : SweepSpec
+    model_cls : type or SweepSpec
+        A `climatecritters.core.model.Model` subclass (first form above), or
+        a `SweepSpec` passed positionally (second form, same as ``spec=``).
+    spec : SweepSpec, optional
+        Equivalent to passing a `SweepSpec` as `model_cls` above. Mutually
+        exclusive with `model_cls` and with the other keyword arguments.
+    sweep, t_span, y0, method, base_kwargs, solver_kwargs, forcing_spec
+        Same meaning as the identically-named `SweepSpec` fields; see there.
+        Required (no default) when constructing via `model_cls`: `sweep`,
+        `t_span`, `y0`.
 
     Attributes
     ----------
@@ -256,7 +282,37 @@ class Sweep:
         Never holds output objects -- look those up with `get`.
     """
 
-    def __init__(self, spec: SweepSpec):
+    def __init__(self, model_cls=None, *, spec: SweepSpec = None, sweep=None, t_span=None,
+                 y0=None, method="RK45", base_kwargs=None, solver_kwargs=None, forcing_spec=None):
+        if isinstance(model_cls, SweepSpec):
+            if spec is not None:
+                raise TypeError("Sweep() got a SweepSpec positionally and spec= -- pass only one.")
+            spec = model_cls
+        elif model_cls is not None:
+            if spec is not None:
+                raise TypeError("Sweep() got model_cls positionally and spec= -- pass only one.")
+            missing = [name for name, value in (("sweep", sweep), ("t_span", t_span), ("y0", y0))
+                       if value is None]
+            if missing:
+                raise TypeError(
+                    f"Sweep(model_cls, ...) is missing required keyword argument(s) {missing}."
+                )
+            spec = SweepSpec(
+                model_cls=model_cls,
+                sweep=sweep,
+                t_span=t_span,
+                y0=y0,
+                method=method,
+                base_kwargs=base_kwargs or {},
+                solver_kwargs=solver_kwargs or {},
+                forcing_spec=forcing_spec or {},
+            )
+        elif spec is None:
+            raise TypeError(
+                "Sweep() requires either a SweepSpec (positionally or via spec=) or "
+                "model_cls (positionally or via model_cls=) plus sweep/t_span/y0."
+            )
+
         self.spec = spec
         self._axes = self._classify(spec)
         self._combos: dict[str, dict] = {}

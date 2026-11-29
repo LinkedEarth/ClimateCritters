@@ -33,6 +33,10 @@ Organised in tiers:
    than crossed as independent axes): registers each target, matches manual
    register_forcing() calls, the no-forcing_spec/missing-targets/length-
    mismatch errors, and combined-label distinctness.
+10. direct construction -- Sweep(model_cls, sweep=..., t_span=..., y0=...)
+    builds the same SweepSpec internally as constructing one by hand, with
+    model_cls positional-or-keyword; spec=/positional-SweepSpec still works;
+    mixing the two forms, or giving neither, raises.
 """
 import pickle
 
@@ -679,3 +683,73 @@ class TestValidationErrors:
     def test_reserved_run_config_key_collision(self):
         with pytest.raises(ValueError, match="reserved SweepSpec run-config"):
             Sweep(self._spec(sweep={"y0": [1, 2]}))
+
+
+class TestDirectConstruction:
+    def _kwargs(self, **overrides):
+        kwargs = dict(
+            sweep={"lambda_T": [4.0, 5.0]},
+            t_span=(0, 1),
+            y0=[1.0, 0.0],
+            base_kwargs={"lambda_S": 0.2},
+        )
+        kwargs.update(overrides)
+        return kwargs
+
+    def test_model_cls_keyword_matches_spec_construction(self):
+        via_kwargs = Sweep(model_cls=Stommel, **self._kwargs())
+        via_spec = Sweep(SweepSpec(model_cls=Stommel, **self._kwargs()))
+        assert via_kwargs.catalog.drop(columns="run_id").equals(
+            via_spec.catalog.drop(columns="run_id")
+        )
+        assert list(via_kwargs.catalog["run_id"]) == list(via_spec.catalog["run_id"])
+
+    def test_model_cls_positional_matches_keyword(self):
+        positional = Sweep(Stommel, **self._kwargs())
+        keyword = Sweep(model_cls=Stommel, **self._kwargs())
+        assert list(positional.catalog["run_id"]) == list(keyword.catalog["run_id"])
+
+    def test_submit_and_get_work_without_a_spec(self):
+        sweep = Sweep(Stommel, **self._kwargs())
+        sweep.submit()
+        assert len(sweep.get()) == 2
+
+    def test_forcing_spec_kwarg_is_forwarded(self):
+        noise = Forcing(lambda t: 0.01, label="noise")
+        sweep = Sweep(
+            Stommel,
+            sweep={"S": [noise]},
+            forcing_spec={"S": {"attachment_style": "additive", "timing": "pre"}},
+            t_span=(0, 1),
+            y0=[1.0, 0.0],
+            base_kwargs=BISTABLE_KWARGS,
+        )
+        assert sweep._axes["S"][0] == "registered_forcing"
+
+    def test_spec_positional_still_works(self):
+        spec = SweepSpec(model_cls=Stommel, **self._kwargs())
+        sweep = Sweep(spec)
+        assert sweep.spec is spec
+
+    def test_spec_keyword_still_works(self):
+        spec = SweepSpec(model_cls=Stommel, **self._kwargs())
+        sweep = Sweep(spec=spec)
+        assert sweep.spec is spec
+
+    def test_missing_required_kwarg_raises(self):
+        with pytest.raises(TypeError, match="missing required keyword"):
+            Sweep(Stommel, t_span=(0, 1), y0=[1.0, 0.0])
+
+    def test_no_model_cls_and_no_spec_raises(self):
+        with pytest.raises(TypeError, match="requires either a SweepSpec"):
+            Sweep()
+
+    def test_model_cls_positional_and_spec_keyword_raises(self):
+        spec = SweepSpec(model_cls=Stommel, **self._kwargs())
+        with pytest.raises(TypeError, match="model_cls positionally and spec="):
+            Sweep(Stommel, spec=spec)
+
+    def test_spec_positional_and_spec_keyword_raises(self):
+        spec = SweepSpec(model_cls=Stommel, **self._kwargs())
+        with pytest.raises(TypeError, match="SweepSpec positionally and spec="):
+            Sweep(spec, spec=spec)
