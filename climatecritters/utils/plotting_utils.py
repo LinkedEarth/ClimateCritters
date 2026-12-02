@@ -211,11 +211,6 @@ class OverviewPlotBase:
         legend is skipped too (we can no longer know what colors were used),
         and seaborn draws its own per-axis legend instead.
 
-    Every constructor argument is also a plain, mutable attribute. Change one
-    and call `wireframe()` again to rebuild the layout from scratch, or just
-    call `plot()` again to re-fill the existing layout (e.g. after editing
-    `plot_kwargs`, `hue`, or `kind`).
-
     Attributes
     ----------
     fig : matplotlib.figure.Figure
@@ -224,6 +219,13 @@ class OverviewPlotBase:
         them (possible with ``{'subplot_var':, 'wrap':}`` when the count
         doesn't divide evenly) are real but hidden `Axes`, so the shape is
         always the full grid.
+
+    Notes
+    -----
+    Every constructor argument is also a plain, mutable attribute. Change one
+    and call `wireframe()` again to rebuild the layout from scratch, or just
+    call `plot()` again to re-fill the existing layout (e.g. after editing
+    `plot_kwargs`, `hue`, or `kind`).
     """
 
     def __init__(self, subplot_groupby, hue=None, hue_type=None, kind="line",

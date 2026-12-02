@@ -39,6 +39,8 @@ interlinks:
     climatecritters.utils.solver: null
     climatecritters.utils.func: null
     climatecritters.utils.noise: null
+    climatecritters.utils.sweep: null
+    climatecritters.utils.plotting_utils: null
     pandas: pd
 
 execute:
@@ -295,3 +297,19 @@ quartodoc:
       contents:
         - utils.func.make_derivative_func
         - utils.func.smooth_and_interpolate
+
+    - subtitle: Parameter Sweeps
+      desc: |
+        Build and run a model across a grid of parameter, forcing, configuration,
+        or initial-condition values, tracking every run's status and metadata.
+      contents:
+        - utils.sweep.SweepSpec
+        - utils.sweep.Sweep
+        - utils.sweep.extract_metrics
+
+    - subtitle: Sweep Visualization
+      desc: |
+        Grid-of-axes overview plots for a Sweep's runs.
+      contents:
+        - utils.plotting_utils.OverviewPlotBase
+        - utils.plotting_utils.SweepPlot
