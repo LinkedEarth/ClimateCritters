@@ -13,3 +13,4 @@ from .noise import *
 from .constants import *
 from .bifurcation import *
 from .sweep import *
+from .sweep_plot import *
