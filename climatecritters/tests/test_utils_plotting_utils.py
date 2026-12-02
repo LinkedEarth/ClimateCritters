@@ -1,4 +1,4 @@
-"""Tests for climatecritters.utils.sweep_plot.
+"""Tests for climatecritters.utils.plotting_utils's OverviewPlotBase/SweepPlot.
 
 Organised in tiers:
 
@@ -36,7 +36,7 @@ import pytest
 
 from climatecritters.model_critters.stommel import Stommel
 from climatecritters.utils.sweep import Sweep, SweepSpec
-from climatecritters.utils.sweep_plot import OverviewPlotBase, SweepPlot
+from climatecritters.utils.plotting_utils import OverviewPlotBase, SweepPlot
 
 BISTABLE_KWARGS = {"lambda_T": 5.0, "lambda_S": 0.2}
 
