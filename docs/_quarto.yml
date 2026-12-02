@@ -94,6 +94,7 @@ website:
               - get-started/downsampling.qmd
               - get-started/noise.qmd
               - get-started/solvers.qmd
+              - get-started/sweeps.qmd
 
 
     - id: tutorials
@@ -157,6 +158,8 @@ website:
               href: notebooks/functionality_demos/downsample_starter.ipynb
             - text: "Solvers"
               href: notebooks/functionality_demos/solver_demo.ipynb
+            - text: "Parameter Sweeps"
+              href: notebooks/functionality_demos/sweep_plot_starter.ipynb
 
 format:
   html:

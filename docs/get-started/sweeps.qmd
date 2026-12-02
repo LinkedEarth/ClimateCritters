@@ -1,0 +1,65 @@
+---
+title: Parameter Sweeps
+sidebar: get-started
+---
+
+Exploring how a model behaves across many parameter, forcing, configuration, or initial-condition values usually means writing a loop, and tracking which run is which, what succeeded, and what to do with 50 sets of output. `climatecritters.utils.sweep.Sweep` replaces the loop: give it a model class and a dict of axes to vary, and it builds the full grid of combinations, runs them, and tracks each run's status in a `catalog` DataFrame.
+
+## Building a Sweep
+
+`Sweep` can be built directly from a model class and its sweep/run-config kwargs:
+
+```python
+from climatecritters.utils.sweep import Sweep
+from climatecritters.model_critters.stommel import Stommel
+
+sweep = Sweep(
+    Stommel,
+    sweep={"E": [0.2, 0.25, 0.3]},
+    t_span=(0.0, 80.0),
+    y0=[1.0, 0.0],
+    base_kwargs={"lambda_T": 5.0, "lambda_S": 0.2},
+)
+```
+
+Each key in `sweep` becomes an axis, classified automatically against the model: a constructor keyword becomes a **parameter** axis, a `cc.Forcing` value becomes a **forcing** axis, and a constructor-only keyword not mirrored into the model's own parameters becomes a **configuration** axis. `y0`, `t_span`, and `method` are reserved — passing a *list* of values for any of them (instead of a single value) sweeps that as a **run_config** axis instead:
+
+```python
+sweep = Sweep(
+    Stommel,
+    sweep={"E": [0.2, 0.3]},
+    t_span=(0.0, 80.0),
+    y0=[[1.0, -0.2], [1.0, 0.0], [1.0, 0.5]],  # swept initial condition
+    base_kwargs={"lambda_T": 5.0, "lambda_S": 0.2},
+)
+```
+
+A `SweepSpec` can be built by hand instead (`Sweep(spec)`) if you want to reuse the same spec across several `Sweep`s.
+
+## Running and collecting results
+
+```python
+sweep.submit()                 # run every combination (joblib-parallel via n_jobs=)
+results = sweep.get()          # {run_id: Output}, done runs only
+sweep.catalog.head()           # one row per combination: axis values, run_id, status
+```
+
+`submit()` is resumable — calling it again only (re)runs what isn't already `done`, unless `rerun=True`. `sweep.filter(run_ids_or_catalog_subset)` returns a new, independent `Sweep` restricted to a subset, without touching the original. `extract_metrics(sweep, metric_fn)` left-joins a computed-metric DataFrame onto a copy of the catalog, for any run matching a per-`Output` function.
+
+## Visualizing with SweepPlot
+
+`climatecritters.utils.plotting_utils.SweepPlot` turns `sweep.catalog` directly into a grid of subplots — one `Sweep`, one plot, no manual subplot bookkeeping:
+
+```python
+from climatecritters.utils.plotting_utils import SweepPlot
+
+sp = SweepPlot(sweep, subplot_groupby={"subplot_var": "E", "wrap": 3}, x="time", y="q", hue="y0")
+sp.wireframe()   # real figure, titled from the catalog alone -- no data pulled yet
+sp.plot()        # reuses that figure, fills it in
+sp.tidy(ylim_by="centralized", plot_style="sleek")   # shared limits, decluttered axes
+sp.show()
+```
+
+`x`/`y` always name a trajectory field (`"time"`, a diagnostic variable, or a state variable), never a `catalog` column. `hue` accepts either a categorical column (one color and a shared legend per value) or, with a `Colormap` passed via `plot_kwargs={"palette": ...}`, a continuous value mapped to a shared colorbar instead.
+
+For a full walkthrough, see the [parameter sweeps tutorial notebook](../../notebooks/functionality_demos/sweep_plot_starter.ipynb).
