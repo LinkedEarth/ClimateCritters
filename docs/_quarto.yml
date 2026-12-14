@@ -308,7 +308,7 @@ quartodoc:
       contents:
         - SweepSpec
         - Sweep
-        - extract_metrics
+        - utils.sweep.extract_metrics
 
     - subtitle: Sweep Visualization
       desc: |

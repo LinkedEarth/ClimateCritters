@@ -232,8 +232,7 @@ climatecritters.Sweep.submit py:function 1 api/Sweep.html#climatecritters.Sweep.
 climatecritters.utils.sweep.Sweep.submit py:function 1 api/Sweep.html#climatecritters.Sweep.submit climatecritters.Sweep.submit
 climatecritters.Sweep py:class 1 api/Sweep.html#climatecritters.Sweep -
 climatecritters.utils.sweep.Sweep py:class 1 api/Sweep.html#climatecritters.Sweep climatecritters.Sweep
-climatecritters.extract_metrics py:function 1 api/extract_metrics.html#climatecritters.extract_metrics -
-climatecritters.utils.sweep.extract_metrics py:function 1 api/extract_metrics.html#climatecritters.extract_metrics climatecritters.extract_metrics
+climatecritters.utils.sweep.extract_metrics py:function 1 api/utils.sweep.extract_metrics.html#climatecritters.utils.sweep.extract_metrics -
 climatecritters.utils.plotting_utils.OverviewPlotBase.show py:function 1 api/utils.plotting_utils.OverviewPlotBase.html#climatecritters.utils.plotting_utils.OverviewPlotBase.show -
 climatecritters.utils.plotting_utils.OverviewPlotBase.tidy py:function 1 api/utils.plotting_utils.OverviewPlotBase.html#climatecritters.utils.plotting_utils.OverviewPlotBase.tidy -
 climatecritters.utils.plotting_utils.OverviewPlotBase.wireframe py:function 1 api/utils.plotting_utils.OverviewPlotBase.html#climatecritters.utils.plotting_utils.OverviewPlotBase.wireframe -

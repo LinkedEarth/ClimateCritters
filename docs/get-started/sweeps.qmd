@@ -44,7 +44,7 @@ results = sweep.get()          # {run_id: Output}, done runs only
 sweep.catalog.head()           # one row per combination: axis values, run_id, status
 ```
 
-`submit()` is resumable — calling it again only (re)runs what isn't already `done`, unless `rerun=True`. `sweep.filter(run_ids_or_catalog_subset)` returns a new, independent `Sweep` restricted to a subset, without touching the original. `cc.extract_metrics(sweep, metric_fn)` left-joins a computed-metric DataFrame onto a copy of the catalog, for any run matching a per-`Output` function.
+`submit()` is resumable — calling it again only (re)runs what isn't already `done`, unless `rerun=True`. `sweep.filter(run_ids_or_catalog_subset)` returns a new, independent `Sweep` restricted to a subset, without touching the original. `climatecritters.utils.sweep.extract_metrics(sweep, metric_fn)` left-joins a computed-metric DataFrame onto a copy of the catalog, for any run matching a per-`Output` function.
 
 ## Visualizing with SweepPlot
 
