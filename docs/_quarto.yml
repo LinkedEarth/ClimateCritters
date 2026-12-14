@@ -306,9 +306,9 @@ quartodoc:
         Build and run a model across a grid of parameter, forcing, configuration,
         or initial-condition values, tracking every run's status and metadata.
       contents:
-        - utils.sweep.SweepSpec
-        - utils.sweep.Sweep
-        - utils.sweep.extract_metrics
+        - SweepSpec
+        - Sweep
+        - extract_metrics
 
     - subtitle: Sweep Visualization
       desc: |
