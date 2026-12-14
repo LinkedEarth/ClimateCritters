@@ -280,6 +280,35 @@ class Sweep:
         (forcing and registered-forcing axes show the `Forcing`'s ``label``,
         not its repr), and a ``status`` column (``pending``/``done``/``error``).
         Never holds output objects -- look those up with `get`.
+
+    Examples
+    --------
+    ```python
+    import matplotlib.pyplot as plt
+    import climatecritters as cc
+    from climatecritters.model_critters.stommel import Stommel
+
+    sweep = cc.Sweep(
+        Stommel,
+        sweep={"E": [0.2, 0.25, 0.3]},
+        t_span=(0, 80), y0=[1.0, 0.0],
+        base_kwargs={"lambda_T": 5.0, "lambda_S": 0.2},
+    )
+    sweep.submit()
+
+    fig, ax = plt.subplots(figsize=(5, 3.5))
+    for run_id, output in sweep.get().items():
+        e = sweep.catalog.loc[sweep.catalog["run_id"] == run_id, "E"].iloc[0]
+        ax.plot(output.time, output.diagnostic_variables["q"], label=f"E={e}")
+    ax.set_xlabel("time")
+    ax.set_ylabel("q")
+    ax.legend()
+    plt.savefig('docs/reference/figures/Sweep_example.png',
+                dpi=150, bbox_inches='tight')
+    ```
+
+    See `SweepPlot` for a grid-of-subplots, hue-aware way to look at a
+    larger `Sweep`'s runs without hand-rolling the loop above.
     """
 
     def __init__(self, model_cls=None, *, spec: SweepSpec = None, sweep=None, t_span=None,

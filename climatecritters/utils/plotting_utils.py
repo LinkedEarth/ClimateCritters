@@ -702,6 +702,33 @@ class SweepPlot(OverviewPlotBase):
         A run's Output field: ``"time"``, a diagnostic variable, or a state
         variable name on the model, resolved per-run from each combination's
         Output.
+
+    Examples
+    --------
+    ```python
+    import matplotlib.pyplot as plt
+    import numpy as np
+    import climatecritters as cc
+    from climatecritters.model_critters.stommel import Stommel
+    from climatecritters.utils.plotting_utils import SweepPlot
+
+    IC_SET = np.round(np.linspace(-0.25, 1.25, 11), 2)
+    sweep = cc.Sweep(
+        Stommel,
+        sweep={"E": [0.2, 0.25, 0.3]},
+        t_span=(0, 80),
+        y0=[[1.0, float(ic)] for ic in IC_SET],
+        base_kwargs={"lambda_T": 5.0, "lambda_S": 0.2},
+    )
+    sweep.submit()
+
+    sp = SweepPlot(sweep, subplot_groupby={"subplot_var": "E", "wrap": 3},
+                    x="time", y="q", hue="y0", figsize_per_cell=(3.2, 2.8))
+    sp.plot()
+    sp.tidy(ylim_by="centralized", xlim_by="centralized", plot_style="sleek")
+    plt.savefig('docs/reference/figures/SweepPlot_example.png',
+                dpi=150, bbox_inches='tight')
+    ```
     """
 
     def __init__(self, sweep, subplot_groupby, x, y, hue=None, hue_type=None, kind="line",
