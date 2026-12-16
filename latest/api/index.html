@@ -47,7 +47,7 @@ ul.task-list li input[type="checkbox"] {
 <link href="../site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
 <script src="../site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="../site_libs/bootstrap/bootstrap-8d3ad9c781c51ccd60b292c95058b2c2.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<link href="../site_libs/bootstrap/bootstrap-cb61c712ca1a7fe70a83faed8e4da2d7.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -563,6 +563,52 @@ ul.task-list li input[type="checkbox"] {
 </li>
       </ul>
   </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-16" aria-controls="quarto-sidebar-section-16" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-16-label">Parameter Sweeps</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-16" aria-labelledby="quarto-sidebar-section-16-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../api/SweepSpec.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">SweepSpec</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../api/Sweep.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Sweep</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../api/utils.sweep.extract_metrics.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">utils.sweep.extract_metrics</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-17" aria-controls="quarto-sidebar-section-17" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-17-label">Sweep Visualization</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-17" aria-labelledby="quarto-sidebar-section-17-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../api/utils.plotting_utils.OverviewPlotBase.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">utils.plotting_utils.OverviewPlotBase</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../api/utils.plotting_utils.SweepPlot.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">utils.plotting_utils.SweepPlot</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
       </ul>
   </li>
     </ul>
@@ -597,6 +643,8 @@ ul.task-list li input[type="checkbox"] {
   <li><a href="#forcing-1" id="toc-forcing-1" class="nav-link" data-scroll-target="#forcing-1">Forcing</a></li>
   <li><a href="#solvers" id="toc-solvers" class="nav-link" data-scroll-target="#solvers">Solvers</a></li>
   <li><a href="#functions" id="toc-functions" class="nav-link" data-scroll-target="#functions">Functions</a></li>
+  <li><a href="#parameter-sweeps" id="toc-parameter-sweeps" class="nav-link" data-scroll-target="#parameter-sweeps">Parameter Sweeps</a></li>
+  <li><a href="#sweep-visualization" id="toc-sweep-visualization" class="nav-link" data-scroll-target="#sweep-visualization">Sweep Visualization</a></li>
   </ul></li>
   </ul></li>
   </ul>
@@ -906,6 +954,42 @@ ul.task-list li input[type="checkbox"] {
 <tr class="even">
 <td><a href="../api/utils.func.smooth_and_interpolate.html#climatecritters.utils.func.smooth_and_interpolate">utils.func.smooth_and_interpolate</a></td>
 <td>Apply a centered moving-average and interpolate onto a target time axis.</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="parameter-sweeps" class="level3">
+<h3 class="anchored" data-anchor-id="parameter-sweeps">Parameter Sweeps</h3>
+<p>Build and run a model across a grid of parameter, forcing, configuration, or initial-condition values, tracking every run’s status and metadata.</p>
+<table class="caption-top table">
+<tbody>
+<tr class="odd">
+<td><a href="../api/SweepSpec.html#climatecritters.SweepSpec">SweepSpec</a></td>
+<td>Declarative description of a sweep; does no validation on its own.</td>
+</tr>
+<tr class="even">
+<td><a href="../api/Sweep.html#climatecritters.Sweep">Sweep</a></td>
+<td>Validates a <a href="../api/SweepSpec.html#climatecritters.SweepSpec" title="0"><code>SweepSpec</code></a>, builds the combination catalog, and runs it.</td>
+</tr>
+<tr class="odd">
+<td><a href="../api/utils.sweep.extract_metrics.html#climatecritters.utils.sweep.extract_metrics">utils.sweep.extract_metrics</a></td>
+<td>Compute per-run scalar metrics and left-join them onto a copy of <code>sweep.catalog</code>.</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="sweep-visualization" class="level3">
+<h3 class="anchored" data-anchor-id="sweep-visualization">Sweep Visualization</h3>
+<p>Grid-of-axes overview plots for a Sweep’s runs.</p>
+<table class="caption-top table">
+<tbody>
+<tr class="odd">
+<td><a href="../api/utils.plotting_utils.OverviewPlotBase.html#climatecritters.utils.plotting_utils.OverviewPlotBase">utils.plotting_utils.OverviewPlotBase</a></td>
+<td>Grid-of-axes plot lifecycle: <code>.wireframe()</code> builds the skeleton (the</td>
+</tr>
+<tr class="even">
+<td><a href="../api/utils.plotting_utils.SweepPlot.html#climatecritters.utils.plotting_utils.SweepPlot">utils.plotting_utils.SweepPlot</a></td>
+<td>Spec-driven visualization of a Sweep: <code>.wireframe()</code> then <code>.plot()</code>.</td>
 </tr>
 </tbody>
 </table>
