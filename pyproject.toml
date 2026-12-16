@@ -15,8 +15,10 @@ authors = [
 dependencies = [
     "pandas",
     "matplotlib",
+    "seaborn",
     "pyleoclim",
     "scipy",
+    "joblib",
 ]
 
 [tool.setuptools.packages.find]
