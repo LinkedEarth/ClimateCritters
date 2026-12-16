@@ -316,7 +316,10 @@ class TestPersistence:
             )
             for d in (2.0, 5.0)
         ]
-        with pytest.raises(pickle.PicklingError):
+        # Exact exception class is a pickle-implementation detail that varies
+        # across Python versions (e.g. a bare AttributeError on 3.12/3.13 vs.
+        # PicklingError on 3.14) -- both confirm the same non-picklability.
+        with pytest.raises((pickle.PicklingError, AttributeError)):
             pickle.dumps(ramps[0])
         return SweepSpec(
             model_cls=Stommel, sweep={"E": ramps},
