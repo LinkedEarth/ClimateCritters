@@ -52,7 +52,7 @@ A unified forcing wrapper that accepts callables, time-series arrays, or composa
 | Latitudinal EBM | `LatitudinalEBM` | [latitudinal_ebm.py](climatecritters/model_critters/latitudinal_ebm.py) | `T_0…T_n` | 1D diffusive EBM on a latitude grid with ice-line feedback |
 | Two-Box Carbon | `TwoBoxCarbon` | [two_box_carbon.py](climatecritters/model_critters/two_box_carbon.py) | `A`, `S` | Atmosphere–surface-ocean carbon exchange with volume-aware fluxes |
 | Generic Box Model | `GenericBoxModel` via `BoxModelSpec` | [box_model.py](climatecritters/model_critters/box_model.py) | configurable | Declarative multi-box ODE builder; supports reciprocal exchange and directed transport |
-| ENSO Recharge | `ENSORechargeOscillator` | [enso_recharge.py](climatecritters/model_critters/enso_recharge.py) | `T`, `h` | Jin-style ENSO recharge oscillator with seasonal forcing |
+| ENSO Recharge | `Jin1997RO` | [enso_recharge.py](climatecritters/model_critters/enso_recharge.py) | `T`, `h` | Jin (1997) nonlinear ENSO recharge oscillator |
 | Stommel THC | `Stommel` | [stommel.py](climatecritters/model_critters/stommel.py) | `T`, `S` | 2-box thermohaline circulation; diagnostic: overturning strength `q` |
 | Daisyworld | `Daisyworld` | [daisyworld.py](climatecritters/model_critters/daisyworld.py) | `Aw`, `Ab`, `T` | Biosphere–climate feedback through daisy-coverage-mediated albedo |
 | Bipolar Seesaw (minimal) | `Stocker2003BipolarSeesaw` | [stocker2003_bipolar_seesaw.py](climatecritters/model_critters/stocker2003_bipolar_seesaw.py) | `Ts` | Single-variable thermal relaxation to prescribed northern forcing |

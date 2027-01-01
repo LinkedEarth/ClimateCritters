@@ -126,7 +126,7 @@ website:
                   href: notebooks/model_demos/double_pendulum.ipynb
             - section: Climate 
               contents:
-                - text: "ENSO recharge oscillator (Jin, 1996)"
+                - text: "ENSO recharge oscillator (Jin, 1997)"
                   href: notebooks/model_demos/enso_recharge.ipynb
                 - text: " Pleistocene Ice Volume (Ganopolski, 2024)"
                   href: notebooks/model_demos/g24.ipynb
@@ -246,7 +246,7 @@ quartodoc:
       desc: |
         Standalone paleoclimate and dynamical systems models.
       contents:
-        - ENSORechargeOscillator
+        - Jin1997RO
         - Model3
         - Stocker2003BipolarSeesaw
         - Stocker2003ExtendedSeaIceSeesaw

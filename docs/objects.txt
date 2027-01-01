@@ -165,8 +165,10 @@ climatecritters.DampedSpring.natural_period py:function 1 api/DampedSpring.html#
 climatecritters.model_critters.damped_spring.DampedSpring.natural_period py:function 1 api/DampedSpring.html#climatecritters.DampedSpring.natural_period climatecritters.DampedSpring.natural_period
 climatecritters.DampedSpring py:class 1 api/DampedSpring.html#climatecritters.DampedSpring -
 climatecritters.model_critters.damped_spring.DampedSpring py:class 1 api/DampedSpring.html#climatecritters.DampedSpring climatecritters.DampedSpring
-climatecritters.ENSORechargeOscillator py:class 1 api/ENSORechargeOscillator.html#climatecritters.ENSORechargeOscillator -
-climatecritters.model_critters.enso_recharge.ENSORechargeOscillator py:class 1 api/ENSORechargeOscillator.html#climatecritters.ENSORechargeOscillator climatecritters.ENSORechargeOscillator
+climatecritters.Jin1997RO.compute_linear_metrics py:function 1 api/Jin1997RO.html#climatecritters.Jin1997RO.compute_linear_metrics -
+climatecritters.model_critters.enso_recharge.Jin1997RO.compute_linear_metrics py:function 1 api/Jin1997RO.html#climatecritters.Jin1997RO.compute_linear_metrics climatecritters.Jin1997RO.compute_linear_metrics
+climatecritters.Jin1997RO py:class 1 api/Jin1997RO.html#climatecritters.Jin1997RO -
+climatecritters.model_critters.enso_recharge.Jin1997RO py:class 1 api/Jin1997RO.html#climatecritters.Jin1997RO climatecritters.Jin1997RO
 climatecritters.Model3.calc_dfdt py:function 1 api/Model3.html#climatecritters.Model3.calc_dfdt -
 climatecritters.model_critters.g24.Model3.calc_dfdt py:function 1 api/Model3.html#climatecritters.Model3.calc_dfdt climatecritters.Model3.calc_dfdt
 climatecritters.Model3.calc_vc py:function 1 api/Model3.html#climatecritters.Model3.calc_vc -
