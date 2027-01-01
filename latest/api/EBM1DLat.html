@@ -2,7 +2,7 @@
 <html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
 
 <meta charset="utf-8">
-<meta name="generator" content="quarto-1.11.9">
+<meta name="generator" content="quarto-1.11.10">
 
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
 
@@ -80,10 +80,10 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <script src="../site_libs/quarto-html/tippy.umd.min.js"></script>
 <script src="../site_libs/quarto-html/anchor.min.js"></script>
 <link href="../site_libs/quarto-html/tippy.css" rel="stylesheet">
-<link href="../site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<link href="../site_libs/quarto-html/quarto-syntax-highlighting-c93025ad43199b37c97217bfed81a3d5.css" rel="stylesheet" id="quarto-text-highlighting-styles">
 <script src="../site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="../site_libs/bootstrap/bootstrap-cb61c712ca1a7fe70a83faed8e4da2d7.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<link href="../site_libs/bootstrap/bootstrap-294c318918178e6644cc5b7826cf49fd.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -734,7 +734,10 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>    CO2_forcing<span class="op">=</span><span class="fl">0.0</span>,</span>
 <span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a>    state_variables<span class="op">=</span><span class="va">None</span>,</span>
 <span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a>    diagnostic_variables<span class="op">=</span><span class="va">None</span>,</span>
-<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a>    albedo<span class="op">=</span><span class="va">None</span>,</span>
+<span id="cb1-13"><a href="#cb1-13" aria-hidden="true" tabindex="-1"></a>    insolation<span class="op">=</span><span class="va">None</span>,</span>
+<span id="cb1-14"><a href="#cb1-14" aria-hidden="true" tabindex="-1"></a>    transport_scale<span class="op">=</span>np.pi <span class="op">/</span> <span class="fl">2.0</span>,</span>
+<span id="cb1-15"><a href="#cb1-15" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Diffusive annual-mean latitudinal energy balance model (Budyko-Sellers type).</p>
 <p>Evolves the zonal-mean temperature profile T(phi) on a latitude grid:</p>
 <pre><code>C dT/dt = S(x)(1 - alpha(T)) - OLR(T) + D * div(grad T)</code></pre>
@@ -774,6 +777,18 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <dd>
 <p>Radiative forcing from CO2 (W m⁻²); shifts the OLR intercept down, warming the climate. Default is 0.0.</p>
 </dd>
+<dt><code><span class="parameter-name"><strong>albedo</strong></span> <span class="parameter-annotation-sep">:</span> <span class="parameter-annotation">(<a href="https://docs.python.org/3/builtins/functions.html#float">float</a>, <a href="https://docs.python.org/3/library/array.html#module-array">array</a> - <code>like</code>, <a href="https://docs.python.org/3/builtins/functions.html#callable">callable</a>, <code>cc</code>.<code>Forcing</code> or None)</span> <span class="parameter-default-sep">=</span> <span class="parameter-default">None</span></code></dt>
+<dd>
+<p>Albedo at each latitude. <a href="https://docs.python.org/3/builtins/constants.html#None" title="1"><code>None</code></a> (default) uses the built-in ramp described in <code>calc_albedo</code>. A callable such as <code>albedo(t, state, model)</code> can read latitudes from <code>model.phi</code>.</p>
+</dd>
+<dt><code><span class="parameter-name"><strong>insolation</strong></span> <span class="parameter-annotation-sep">:</span> <span class="parameter-annotation">(<a href="https://docs.python.org/3/builtins/functions.html#float">float</a>, <a href="https://docs.python.org/3/library/array.html#module-array">array</a> - <code>like</code>, <a href="https://docs.python.org/3/builtins/functions.html#callable">callable</a>, <code>cc</code>.<code>Forcing</code> or None)</span> <span class="parameter-default-sep">=</span> <span class="parameter-default">None</span></code></dt>
+<dd>
+<p>Annual-mean insolation at each latitude (W m⁻²). <a href="https://docs.python.org/3/builtins/constants.html#None" title="1"><code>None</code></a> (default) uses <code>S0</code> with the built-in P2 distribution described in <code>annual_mean_insolation</code>. A supplied value replaces that result entirely, so a callable that should respond to <code>S0</code> must read it with <code>model.get_param_value('S0', t, state)</code>.</p>
+</dd>
+<dt><code><span class="parameter-name"><strong>transport_scale</strong></span> <span class="parameter-annotation-sep">:</span> <span class="parameter-annotation"><a href="https://docs.python.org/3/builtins/functions.html#float">float</a> or <a href="https://docs.python.org/3/builtins/functions.html#callable">callable</a> or <code>cc</code>.<code>Forcing</code></span> <span class="parameter-default-sep">=</span> <span class="parameter-default">np.pi / 2.0</span></code></dt>
+<dd>
+<p>Factor multiplying <code>D</code> in the diffusion term. Default is <code>pi/2</code>. Use 1 for the standard form in which <code>D</code> is the full diffusivity.</p>
+</dd>
 <dt><code><span class="parameter-name"><strong>state_variables</strong></span> <span class="parameter-annotation-sep">:</span> <span class="parameter-annotation">list of str</span> <span class="parameter-default-sep">=</span> <span class="parameter-default">None</span></code></dt>
 <dd>
 <p>Names of the integrated state variables. Defaults to <code>['T_0', 'T_1', ..., 'T_{grid_n-1}']</code>.</p>
@@ -788,7 +803,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <h2 class="doc-section doc-section-notes anchored" data-anchor-id="notes">Notes</h2>
 <p>State variables are <code>T_0</code> through <code>T_{grid_n-1}</code> (one temperature per latitude band, ordered from south pole to north pole). Diagnostic variables <code>ice_line_lat</code> and <code>Tglobal</code> are derived after integration.</p>
 <p><a href="../api/utils.solver.validate_initial_state.html#climatecritters.utils.solver.validate_initial_state" title="0"><code>validate_initial_state</code></a> accepts a scalar and broadcasts it uniformly to the full grid.</p>
-<p>All parameters (<code>C</code>, <code>D</code>, <code>A</code>, <code>B</code>, <code>S0</code>, <code>CO2_forcing</code>) are registered in <code>param_values</code> and can be swapped for callables or Forcing objects. Callables must follow the contract <code>(t)</code>, <code>(t, state)</code>, or <code>(t, state, model)</code>.</p>
+<p>All parameters (<code>C</code>, <code>D</code>, <code>A</code>, <code>B</code>, <code>S0</code>, <code>CO2_forcing</code>, <code>albedo</code>, <code>insolation</code>, <code>transport_scale</code>) are registered in <code>param_values</code> and can be swapped for callables or Forcing objects. Callables must follow the contract <code>(t)</code>, <code>(t, state)</code>, or <code>(t, state, model)</code>.</p>
 </section>
 <section id="see-also" class="level2 doc-section doc-section-see-also">
 <h2 class="doc-section doc-section-see-also anchored" data-anchor-id="see-also">See also</h2>
@@ -860,7 +875,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <tbody>
 <tr class="odd">
 <td><a href="#climatecritters.EBM1DLat.annual_mean_insolation">annual_mean_insolation</a></td>
-<td>Compute annual-mean insolation with a P2 latitudinal distribution.</td>
+<td>Return the <code>insolation</code> parameter, or a P2 distribution if it is None.</td>
 </tr>
 <tr class="even">
 <td><a href="#climatecritters.EBM1DLat.calc_OLR">calc_OLR</a></td>
@@ -868,7 +883,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </tr>
 <tr class="odd">
 <td><a href="#climatecritters.EBM1DLat.calc_albedo">calc_albedo</a></td>
-<td>Compute the latitudinal ice-albedo with a linear transition zone.</td>
+<td>Return the <code>albedo</code> parameter, or the built-in ramp if it is None.</td>
 </tr>
 <tr class="even">
 <td><a href="#climatecritters.EBM1DLat.calc_diffusion">calc_diffusion</a></td>
@@ -899,8 +914,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="climatecritters.EBM1DLat.annual_mean_insolation" class="level3">
 <h3 class="anchored" data-anchor-id="climatecritters.EBM1DLat.annual_mean_insolation">annual_mean_insolation</h3>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a>EBM1DLat.annual_mean_insolation(t, state)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>Compute annual-mean insolation with a P2 latitudinal distribution.</p>
-<p>Approximates the zonal-mean annual-mean absorbed solar radiation as:</p>
+<p>Return the <code>insolation</code> parameter, or a P2 distribution if it is None.</p>
+<p>The built-in distribution approximates the zonal-mean annual-mean solar radiation as:</p>
 <pre><code>S(x) = (S0 / 4) * s(x),    s(x) = 1 - 0.482 * P2(sin phi)</code></pre>
 <p>where P2 is the second Legendre polynomial and x = sin(phi).</p>
 <section id="parameters-1" class="level4 doc-section doc-section-parameters">
@@ -957,8 +972,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="climatecritters.EBM1DLat.calc_albedo" class="level3">
 <h3 class="anchored" data-anchor-id="climatecritters.EBM1DLat.calc_albedo">calc_albedo</h3>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a>EBM1DLat.calc_albedo(T, t)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>Compute the latitudinal ice-albedo with a linear transition zone.</p>
-<p>Overrides <code>EBMBase.calc_albedo</code>. Each grid point is assigned an albedo based on local temperature: 0.6 below -10 °C, 0.3 above 0 °C, and a linear blend in between.</p>
+<p>Return the <code>albedo</code> parameter, or the built-in ramp if it is None.</p>
+<p>Overrides <code>EBMBase.calc_albedo</code>. In the built-in ramp, each grid point is assigned an albedo based on local temperature: 0.6 below -10 °C, 0.3 above 0 °C, and a linear blend in between.</p>
 <section id="parameters-3" class="level4 doc-section doc-section-parameters">
 <h4 class="doc-section doc-section-parameters anchored" data-anchor-id="parameters-3">Parameters</h4>
 <dl>
@@ -968,7 +983,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </dd>
 <dt><code><span class="parameter-name"><strong>t</strong></span> <span class="parameter-annotation-sep">:</span> <span class="parameter-annotation"><a href="https://docs.python.org/3/builtins/functions.html#float">float</a></span></code></dt>
 <dd>
-<p>Current time. Unused; kept for a uniform external signature.</p>
+<p>Current time, passed to the <code>albedo</code> parameter if one is set.</p>
 </dd>
 </dl>
 </section>
@@ -977,7 +992,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <dl>
 <dt><code><span class="parameter-name"><strong>albedo</strong></span> <span class="parameter-annotation-sep">:</span> <span class="parameter-annotation">ndarray of float, shape (grid_n,)</span></code></dt>
 <dd>
-<p>Albedo at each latitude grid point, in [0.3, 0.6].</p>
+<p>Albedo at each latitude grid point; in [0.3, 0.6] for the built-in ramp.</p>
 </dd>
 </dl>
 </section>
@@ -986,7 +1001,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <h3 class="anchored" data-anchor-id="climatecritters.EBM1DLat.calc_diffusion">calc_diffusion</h3>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a>EBM1DLat.calc_diffusion(temperature, t, state)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Compute meridional heat diffusion in x = sin(phi) coordinates.</p>
-<p>Applies no-flux boundary conditions at the poles by setting the diffusive flux to zero at the first and last grid points before taking the divergence.</p>
+<p>The heat flux is evaluated halfway between neighbouring grid points, and each point gains the difference between the flux entering and the flux leaving its latitude band. No flux crosses the poles, so diffusion moves heat without creating or destroying any.</p>
 <section id="parameters-4" class="level4 doc-section doc-section-parameters">
 <h4 class="doc-section doc-section-parameters anchored" data-anchor-id="parameters-4">Parameters</h4>
 <dl>
@@ -1009,7 +1024,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <dl>
 <dt><code><span class="parameter-name"><strong>diffusion</strong></span> <span class="parameter-annotation-sep">:</span> <span class="parameter-annotation">ndarray of float, shape (grid_n,)</span></code></dt>
 <dd>
-<p>Diffusive heat flux convergence at each grid point (W m⁻²), scaled by the transport factor <code>pi/2</code>.</p>
+<p>Diffusive heat flux convergence at each grid point (W m⁻²), scaled by <code>transport_scale</code>.</p>
 </dd>
 </dl>
 </section>
