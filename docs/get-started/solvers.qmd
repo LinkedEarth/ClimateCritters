@@ -13,7 +13,7 @@ Passing any SciPy solver name — `'RK45'`, `'DOP853'`, `'Radau'`, `'LSODA'` —
 output = model.integrate(t_span=(0, 100), y0=[1.0, 0.5], method='RK45')
 ```
 
-Good choices for smooth ODEs like `Stommel`, `EBM0D`, or `ENSORechargeOscillator`. When a forcing has fine temporal structure that an adaptive solver might step over, `max_step` can be passed via `kwargs` to cap the step size:
+Good choices for smooth ODEs like `Stommel`, `EBM0D`, or `Jin1997RO`. When a forcing has fine temporal structure that an adaptive solver might step over, `max_step` can be passed via `kwargs` to cap the step size:
 
 ```python
 output = model.integrate(

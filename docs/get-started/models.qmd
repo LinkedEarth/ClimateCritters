@@ -59,7 +59,7 @@ For method-evaluation purposes, the most relevant initial question is usually st
 
 *Standalone models drawn from the paleoclimate literature.*
 
-**[ENSORechargeOscillator](../api/ENSORechargeOscillator.qmd)** — Jin (1997) recharge oscillator for ENSO. Two variables — sea surface temperature and thermocline heat content — produce quasi-periodic El Niño / La Niña cycles. Seasonal forcing can push the system into a more irregular or chaotic regime.
+**[Jin1997RO](../api/Jin1997RO.qmd)** — Jin's (1997) nondimensional nonlinear recharge oscillator. SST and thermocline-depth anomalies produce damped or self-sustained El Niño / La Niña cycles.
 
 **[Model3](../api/Model3.qmd)** — Ganopolski (2024) glacial cycle model. Tracks ice volume and a discrete glacial/deglaciation regime under orbital forcing. A regime-switch structure with hysteresis produces the asymmetric sawtooth of glacial cycles; a time-varying critical ice volume (`vc_func`) can reproduce the Mid-Pleistocene Transition from 41 kyr to 100 kyr dominant periodicity.
 

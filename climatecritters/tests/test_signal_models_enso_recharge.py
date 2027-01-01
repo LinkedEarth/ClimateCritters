@@ -1,8 +1,8 @@
 import numpy as np
 from scipy import integrate
 
-from climatecritters.core.forcing import Forcing
-from climatecritters.model_critters import ENSORechargeOscillator
+import climatecritters as cc
+from climatecritters.model_critters import Jin1997RO
 from climatecritters.utils.forcing import create_sinusoid_forcing
 
 
@@ -36,9 +36,12 @@ def _lab09_recharge_solver(mu=0.7, en=0.0, Af=0.0, Pf=6.0, x0=None, max_time=500
     return t, x_t
 
 
-class TestSignalModelsENSORechargeOscillator:
+class TestJin1997RO:
+    def test_old_generic_name_is_removed_t0(self):
+        assert not hasattr(cc, "ENSORechargeOscillator")
+
     def test_import_and_integrate_t0(self):
-        model = ENSORechargeOscillator()
+        model = Jin1997RO()
         model.integrate(t_span=(0, 12), y0=[0.1, -0.1], method="RK45")
 
         assert model.state_variables.dtype.names == ("T", "h")
@@ -54,7 +57,7 @@ class TestSignalModelsENSORechargeOscillator:
         x0 = [0.1, -0.1]
         t_ref, x_ref = _lab09_recharge_solver(mu=mu, en=en, Af=Af, Pf=Pf, x0=x0, max_time=120)
 
-        model = ENSORechargeOscillator(mu=mu, en=en)
+        model = Jin1997RO(mu=mu, en=en)
         model.register_forcing(
             'T',
             create_sinusoid_forcing(A=Af, period=Pf),
@@ -79,7 +82,7 @@ class TestSignalModelsENSORechargeOscillator:
         assert np.isclose(f.get_forcing(t_peak), A)
 
     def test_enso_like_period_t0(self):
-        model = ENSORechargeOscillator(mu=0.8, en=3.0)
+        model = Jin1997RO(mu=0.8, en=3.0)
         model.integrate(
             t_span=(0, 600),
             y0=[0.1, -0.1],
@@ -98,3 +101,18 @@ class TestSignalModelsENSORechargeOscillator:
         assert len(peaks) >= 3
         period_years = float(np.mean(np.diff(time_years[peaks[-6:]])))
         assert 3.0 <= period_years <= 5.0
+
+    def test_linear_metrics_match_jacobian_eigenvalues_t0(self):
+        model = Jin1997RO(mu=0.8)
+        metrics = model.compute_linear_metrics()
+        b = model.b0 * model.mu
+        R = model.gamma * b - model.c
+        jacobian = np.array([
+            [R, model.gamma],
+            [-model.alpha * b, -model.r],
+        ])
+
+        assert np.allclose(
+            np.sort_complex(metrics["eigenvalues"]),
+            np.sort_complex(np.linalg.eigvals(jacobian)),
+        )

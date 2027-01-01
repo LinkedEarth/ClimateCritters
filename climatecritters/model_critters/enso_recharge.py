@@ -1,3 +1,5 @@
+"""Jin (1997) ENSO recharge oscillator."""
+
 from __future__ import annotations
 
 import numpy as np
@@ -5,132 +7,62 @@ import numpy as np
 from climatecritters.core.model import Model
 
 
-def seasonal_forcing(A=0.5, period=6.0):
-    """Return a sinusoidal seasonal forcing callable for the ENSO recharge oscillator.
-
-    The returned function computes ``A * sin(2π t / period)`` and can be
-    wrapped in a `Forcing` or passed directly to
-    `Model.register_forcing`::
-
-        import climatecritters as cc
-        from climatecritters.model_critters.enso_recharge import (
-            ENSORechargeOscillator, seasonal_forcing)
-
-        model = ENSORechargeOscillator()
-        model.register_forcing(
-            'T',
-            cc.Forcing(seasonal_forcing(A=0.5, period=6.0)),
-            attachment_style='additive',
-            timing='pre',
-        )
-
-    Or equivalently with the factory::
-
-        from climatecritters.utils.forcing import create_sinusoid_forcing
-
-        model.register_forcing(
-            'T',
-            create_sinusoid_forcing(A=0.5, period=6.0),
-            attachment_style='additive',
-            timing='pre',
-        )
-
-    Parameters
-    ----------
-    A : float
-        Seasonal forcing amplitude.  Default 0.5.
-    period : float
-        Seasonal forcing period (same units as model time).  Default 6.0.
-
-    Returns
-    -------
-    callable
-        Function ``f(t) -> float``.
-    """
-    def _func(t):
-        return float(A * np.sin(2.0 * np.pi * t / period))
-    return _func
+__all__ = [
+    "Jin1997RO",
+]
 
 
-class ENSORechargeOscillator(Model):
-    """Jin-style ENSO recharge oscillator.
+def _linear_two_state_metrics(a11, a12, a21, a22):
+    """Return eigenvalue metrics for one two-state linear system."""
+    trace = float(a11 + a22)
+    determinant = float(a11 * a22 - a12 * a21)
+    root = np.sqrt(complex(trace * trace - 4.0 * determinant))
+    eigenvalues = (0.5 * (trace + root), 0.5 * (trace - root))
+    angular_frequency = float(max(abs(value.imag) for value in eigenvalues))
+    period = np.inf if angular_frequency == 0.0 else 2.0 * np.pi / angular_frequency
+    return {
+        "eigenvalues": eigenvalues,
+        "growth_rate": 0.5 * trace,
+        "angular_frequency": angular_frequency,
+        "period": float(period),
+        "oscillatory": angular_frequency > 0.0,
+    }
 
-    Couples the eastern Pacific SST anomaly ``T`` to the thermocline depth
-    anomaly ``h`` via a nonlinear recharge-discharge mechanism:
 
-        dT/dt = R*T + gamma*h - en*(h + b*T)^3
-        dh/dt = -r*h - alpha*b*T
+# Formerly named ENSORechargeOscillator.
+class Jin1997RO(Model):
+    """Non-dimensional nonlinear recharge oscillator from Jin (1997).
 
-    where ``b = b0*mu`` and ``R = gamma*b - c``.
+    The state is eastern-Pacific SST anomaly T and thermocline-depth anomaly h:
 
-    Seasonal or any other external forcing is added through the standard
-    `Model.register_forcing` interface::
+    dT/dt = R*T + gamma*h - en*(h + b*T)**3
 
-        from climatecritters.utils.forcing import create_sinusoid_forcing
+    dh/dt = -r*h - alpha*b*T
 
-        model = ENSORechargeOscillator()
-        model.register_forcing(
-            'T',
-            create_sinusoid_forcing(A=0.5, period=6.0),
-            attachment_style='additive',
-            timing='pre',
-        )
+    where b = b0*mu and R = gamma*b - c. One model-time unit is two months,
+    represented by tscale = 1/6 years.
 
     Parameters
     ----------
-    var_name : str
-        Label for the model output.  Default ``'enso_recharge_oscillator'``.
-    mu : float or callable or cc.Forcing
-        Bjerknes coupling coefficient.  Default 0.7.
-    en : float or callable or cc.Forcing
-        Nonlinear damping coefficient.  Default 0.0 (linear limit).
-    c : float or callable or cc.Forcing
-        Newtonian cooling rate of SST.  Default 1.0.
-    r : float or callable or cc.Forcing
-        Thermocline recharge damping rate.  Default 0.25.
-    alpha : float or callable or cc.Forcing
-        Wind-stress feedback strength.  Default 0.125.
-    b0 : float or callable or cc.Forcing
-        Background thermocline slope sensitivity.  Default 2.5.
-    gamma : float or callable or cc.Forcing
-        Thermocline feedback onto SST.  Default 0.75.
-
-    Notes
-    -----
-    State vector: ``[T, h]`` — eastern Pacific SST anomaly and thermocline
-    depth anomaly.
+    mu : float or callable or Forcing
+        Bjerknes coupling coefficient.
+    en : float or callable or Forcing
+        Cubic nonlinear damping coefficient.
+    c, r : float or callable or Forcing
+        SST cooling and thermocline-recharge damping rates.
+    alpha, b0, gamma : float or callable or Forcing
+        Wind-stress, thermocline-slope, and SST-feedback coefficients.
 
     References
     ----------
-    Jin, F.-F., 1997: An Equatorial Ocean Recharge Paradigm for ENSO. *J. Atmos.
-    Sci.*, 54, 811–829, [doi:10.1175/1520-0469(1997)054<0811:AEORPF>2.0.CO;2](https://doi.org/10.1175/1520-0469(1997)054<0811:AEORPF>2.0.CO;2).
-
-    Examples
-    --------
-    ```python
-    import matplotlib.pyplot as plt
-    import climatecritters as cc
-    from climatecritters.model_critters.enso_recharge import ENSORechargeOscillator
-    from climatecritters.utils.forcing import create_sinusoid_forcing
-
-    model = ENSORechargeOscillator(mu=0.75)
-    model.register_forcing(
-        'T',
-        create_sinusoid_forcing(A=0.5, period=6.0),
-        attachment_style='additive',
-        timing='pre',
-    )
-    output = model.integrate(t_span=(0, 120), y0=[0.5, 0.0], method='RK45')
-    ts = output.to_pyleo(var_names=['T'])
-    ts.plot()
-    plt.savefig('docs/reference/figures/ENSORechargeOscillator_example.png',
-                dpi=150, bbox_inches='tight')
-    ```
+    Jin, F.-F. (1997), Journal of the Atmospheric Sciences, 54, 811-829.
     """
+
+    uses_post_history = True
 
     def __init__(
         self,
-        var_name="enso_recharge_oscillator",
+        var_name="jin1997_ro",
         mu=0.7,
         en=0.0,
         c=1.0,
@@ -156,14 +88,6 @@ class ENSORechargeOscillator(Model):
             **kwargs,
         )
 
-        self.mu = mu
-        self.en = en
-        self.c = c
-        self.r = r
-        self.alpha = alpha
-        self.b0 = b0
-        self.gamma = gamma
-        self.tscale = 1.0 / 6.0
         self.param_values = {
             "mu": mu,
             "en": en,
@@ -173,24 +97,32 @@ class ENSORechargeOscillator(Model):
             "b0": b0,
             "gamma": gamma,
         }
+        for name, value in self.param_values.items():
+            setattr(self, name, value)
+        self.tscale = 1.0 / 6.0
         self.params = ()
 
-    def uses_post_history(self):
-        return True
+    def _coefficients_at(self, t, state):
+        values = {
+            name: float(self.get_param_value(name, t, state))
+            for name in self.param_values
+        }
+        values["b"] = values["b0"] * values["mu"]
+        values["R"] = values["gamma"] * values["b"] - values["c"]
+        return values
+
+    def compute_linear_metrics(self, t=0.0, state=None):
+        """Return the origin's linear eigenvalue metrics in model-time units."""
+        if state is None:
+            state = np.zeros(2, dtype=float)
+        p = self._coefficients_at(t, state)
+        return _linear_two_state_metrics(
+            p["R"], p["gamma"], -p["alpha"] * p["b"], -p["r"]
+        )
 
     def dydt(self, t, state):
-        T, h = [float(v) for v in np.asarray(state, dtype=float).reshape(-1)]
-        mu = float(self.get_param_value("mu", t, state))
-        en = float(self.get_param_value("en", t, state))
-        c = float(self.get_param_value("c", t, state))
-        r = float(self.get_param_value("r", t, state))
-        alpha = float(self.get_param_value("alpha", t, state))
-        b0 = float(self.get_param_value("b0", t, state))
-        gamma = float(self.get_param_value("gamma", t, state))
-
-        b = b0 * mu
-        R = gamma * b - c
-
-        dT = R * T + gamma * h - en * (h + b * T) ** 3
-        dh = -r * h - alpha * b * T
+        T, h = [float(value) for value in np.asarray(state, dtype=float).reshape(-1)]
+        p = self._coefficients_at(t, state)
+        dT = p["R"] * T + p["gamma"] * h - p["en"] * (h + p["b"] * T) ** 3
+        dh = -p["r"] * h - p["alpha"] * p["b"] * T
         return [dT, dh]
