@@ -41,3 +41,60 @@ class TestSignalModelsEBM1DLat:
 
             assert len(output.state_variables.dtype.names) == grid_n
             assert np.isfinite(output.diagnostic_variables['Tglobal'][-1])
+
+    def test_option_defaults_match_builtin_t0(self):
+        """Passing the built-in physics explicitly changes nothing."""
+        reference = EBM1DLat(grid_n=31)
+        explicit = EBM1DLat(
+            grid_n=31, transport_scale=np.pi / 2,
+            albedo=lambda t, state, model: reference.calc_albedo(state, t),
+            insolation=lambda t, state, model: reference.annual_mean_insolation(t, state),
+        )
+        state = np.linspace(-30.0, 25.0, 31)
+        np.testing.assert_array_equal(reference.dydt(0.0, state), explicit.dydt(0.0, state))
+
+    def test_custom_albedo_and_insolation_t0(self):
+        def albedo(t, state, model):
+            return np.where(state <= -10.0, 0.62, 0.3)
+
+        def insolation(t, state, model):
+            return np.full(model.grid_n, model.get_param_value('S0', t, state) / 4)
+
+        model = EBM1DLat(grid_n=5, S0=1200.0, albedo=albedo, insolation=insolation)
+        state = np.array([-20.0, -5.0, 10.0, -10.0, 0.0])
+        np.testing.assert_allclose(model.calc_albedo(state, 0.0), [0.62, 0.3, 0.3, 0.62, 0.3])
+        np.testing.assert_allclose(model.annual_mean_insolation(0.0, state), 300.0)
+
+        model.S0 = 1600.0
+        np.testing.assert_allclose(model.annual_mean_insolation(0.0, state), 400.0)
+
+    def test_constant_albedo_broadcasts_t0(self):
+        model = EBM1DLat(grid_n=7, albedo=0.4)
+        np.testing.assert_array_equal(model.calc_albedo(np.zeros(7), 0.0), np.full(7, 0.4))
+
+    def test_transport_scale_t0(self):
+        """Diffusion is proportional to transport_scale * D."""
+        state = np.linspace(-20.0, 20.0, 21)
+        scaled = EBM1DLat(grid_n=21, D=0.55).calc_diffusion(state, 0.0, state)
+        plain = EBM1DLat(grid_n=21, D=0.55, transport_scale=1.0).calc_diffusion(state, 0.0, state)
+        np.testing.assert_allclose(scaled, plain * np.pi / 2)
+
+    def test_diffusion_matches_exact_solution_t0(self):
+        """For T = P2(sin phi), the exact diffusion is -6 * D * P2."""
+        model = EBM1DLat(grid_n=181, D=1.0, transport_scale=1.0)
+        P2 = (3 * model.x ** 2 - 1) / 2
+        np.testing.assert_allclose(model.calc_diffusion(P2, 0.0, P2), -6 * P2, atol=2e-3)
+
+    def test_diffusion_conserves_energy_t0(self):
+        """Heat is moved between bands, never created or destroyed."""
+        model = EBM1DLat(grid_n=40)
+        state = np.random.default_rng(0).uniform(-40.0, 30.0, 40)
+        edges = np.sin(np.deg2rad((model.phi[1:] + model.phi[:-1]) / 2))
+        band_area = np.diff(np.concatenate(([-1.0], edges, [1.0])))
+        assert abs(np.sum(model.calc_diffusion(state, 0.0, state) * band_area)) < 1e-9
+
+    def test_diffusion_responds_to_neighbouring_points_t0(self):
+        """A point-to-point zigzag must be smoothed, not ignored."""
+        model = EBM1DLat(grid_n=41)
+        zigzag = np.where(np.arange(41) % 2 == 0, 1.0, -1.0)
+        assert np.all(model.calc_diffusion(zigzag, 0.0, zigzag) * zigzag < 0)

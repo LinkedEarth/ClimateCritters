@@ -367,6 +367,19 @@ class EBM1DLat(EBMBase):
     CO2_forcing : float or callable or cc.Forcing, optional
         Radiative forcing from CO2 (W m⁻²); shifts the OLR intercept down,
         warming the climate.  Default is 0.0.
+    albedo : float, array-like, callable, cc.Forcing or None, optional
+        Albedo at each latitude.  ``None`` (default) uses the built-in ramp
+        described in `calc_albedo`.  A callable such as
+        ``albedo(t, state, model)`` can read latitudes from ``model.phi``.
+    insolation : float, array-like, callable, cc.Forcing or None, optional
+        Annual-mean insolation at each latitude (W m⁻²).  ``None`` (default)
+        uses ``S0`` with the built-in P2 distribution described in
+        `annual_mean_insolation`.  A supplied value replaces that result
+        entirely, so a callable that should respond to ``S0`` must read it
+        with ``model.get_param_value('S0', t, state)``.
+    transport_scale : float or callable or cc.Forcing, optional
+        Factor multiplying ``D`` in the diffusion term.  Default is ``pi/2``.
+        Use 1 for the standard form in which ``D`` is the full diffusivity.
     state_variables : list of str, optional
         Names of the integrated state variables.  Defaults to
         ``['T_0', 'T_1', ..., 'T_{grid_n-1}']``.
@@ -383,10 +396,11 @@ class EBM1DLat(EBMBase):
     ``validate_initial_state`` accepts a scalar and broadcasts it uniformly
     to the full grid.
 
-    All parameters (``C``, ``D``, ``A``, ``B``, ``S0``, ``CO2_forcing``) are
-    registered in ``param_values`` and can be swapped for callables or
-    Forcing objects.  Callables must follow the contract ``(t)``,
-    ``(t, state)``, or ``(t, state, model)``.
+    All parameters (``C``, ``D``, ``A``, ``B``, ``S0``, ``CO2_forcing``,
+    ``albedo``, ``insolation``, ``transport_scale``) are registered in
+    ``param_values`` and can be swapped for callables or Forcing objects.
+    Callables must follow the contract ``(t)``, ``(t, state)``, or
+    ``(t, state, model)``.
 
     See also
     --------
@@ -454,7 +468,8 @@ class EBM1DLat(EBMBase):
 
     def __init__(self, var_name='ebm1d_lat', grid_n=50, C=10.0, D=0.55,
                  A=210.0, B=2.0, S0=1365.0, CO2_forcing=0.0,
-                 state_variables=None, diagnostic_variables=None):
+                 state_variables=None, diagnostic_variables=None,
+                 albedo=None, insolation=None, transport_scale=np.pi / 2.0):
         self.grid_n = int(grid_n)
         if self.grid_n < 3:
             raise ValueError("grid_n must be at least 3.")
@@ -476,9 +491,13 @@ class EBM1DLat(EBMBase):
         self.B = B
         self.S0 = S0
         self.CO2_forcing = CO2_forcing
-        self._transport_scale = np.pi / 2.0
+        self.albedo = albedo
+        self.insolation = insolation
+        self.transport_scale = transport_scale
         self.param_values = {
             'C': C, 'D': D, 'A': A, 'B': B, 'S0': S0, 'CO2_forcing': CO2_forcing,
+            'albedo': albedo, 'insolation': insolation,
+            'transport_scale': transport_scale,
         }
         self.params = ()
 
@@ -509,11 +528,11 @@ class EBM1DLat(EBMBase):
         return y0_arr
 
     def calc_albedo(self, T, t):
-        """Compute the latitudinal ice-albedo with a linear transition zone.
+        """Return the ``albedo`` parameter, or the built-in ramp if it is None.
 
-        Overrides `EBMBase.calc_albedo`.  Each grid point is assigned
-        an albedo based on local temperature: 0.6 below -10 °C, 0.3 above
-        0 °C, and a linear blend in between.
+        Overrides `EBMBase.calc_albedo`.  In the built-in ramp, each grid point
+        is assigned an albedo based on local temperature: 0.6 below -10 °C,
+        0.3 above 0 °C, and a linear blend in between.
 
         Parameters
         ----------
@@ -521,13 +540,16 @@ class EBM1DLat(EBMBase):
             Current temperature profile (°C or K — the threshold values
             -10 and 0 assume °C; ensure consistency with initial conditions).
         t : float
-            Current time.  Unused; kept for a uniform external signature.
+            Current time, passed to the ``albedo`` parameter if one is set.
 
         Returns
         -------
         albedo : ndarray of float, shape (grid_n,)
-            Albedo at each latitude grid point, in [0.3, 0.6].
+            Albedo at each latitude grid point; in [0.3, 0.6] for the
+            built-in ramp.
         """
+        if self.param_values['albedo'] is not None:
+            return self.get_param_vector('albedo', t, T, self.grid_n)
         temperature = np.asarray(T, dtype=float)
         albedo = np.empty_like(temperature)
         cold = temperature < -10.0
@@ -563,9 +585,10 @@ class EBM1DLat(EBMBase):
         return (A - CO2_forcing) + B * T
 
     def annual_mean_insolation(self, t, state):
-        """Compute annual-mean insolation with a P2 latitudinal distribution.
+        """Return the ``insolation`` parameter, or a P2 distribution if it is None.
 
-        Approximates the zonal-mean annual-mean absorbed solar radiation as:
+        The built-in distribution approximates the zonal-mean annual-mean
+        solar radiation as:
 
             S(x) = (S0 / 4) * s(x),    s(x) = 1 - 0.482 * P2(sin phi)
 
@@ -584,6 +607,8 @@ class EBM1DLat(EBMBase):
         insolation : ndarray of float, shape (grid_n,)
             Annual-mean insolation at each latitude grid point (W m⁻²).
         """
+        if self.param_values['insolation'] is not None:
+            return self.get_param_vector('insolation', t, state, self.grid_n)
         sin_phi = self.x
         s = 1.0 - 0.482 * (3.0 * sin_phi ** 2 - 1.0) / 2.0
         S0 = self.get_param_value('S0', t, state)
@@ -592,9 +617,10 @@ class EBM1DLat(EBMBase):
     def calc_diffusion(self, temperature, t, state):
         """Compute meridional heat diffusion in x = sin(phi) coordinates.
 
-        Applies no-flux boundary conditions at the poles by setting the
-        diffusive flux to zero at the first and last grid points before
-        taking the divergence.
+        The heat flux is evaluated halfway between neighbouring grid points,
+        and each point gains the difference between the flux entering and the
+        flux leaving its latitude band.  No flux crosses the poles, so
+        diffusion moves heat without creating or destroying any.
 
         Parameters
         ----------
@@ -610,15 +636,15 @@ class EBM1DLat(EBMBase):
         -------
         diffusion : ndarray of float, shape (grid_n,)
             Diffusive heat flux convergence at each grid point (W m⁻²),
-            scaled by the transport factor ``pi/2``.
+            scaled by ``transport_scale``.
         """
-        D = self.get_param_value('D', t, state) * self._transport_scale
-        x = self.x
-        dTdx = np.gradient(temperature, x, edge_order=2)
-        flux = (1.0 - x ** 2) * dTdx
-        flux[0] = 0.0
-        flux[-1] = 0.0
-        return D * np.gradient(flux, x, edge_order=2)
+        D = self.get_param_value('D', t, state) * self.get_param_value('transport_scale', t, state)
+        phi = np.deg2rad(self.phi)
+        phi_edge = 0.5 * (phi[1:] + phi[:-1])
+        flux = np.zeros(self.grid_n + 1)
+        flux[1:-1] = np.cos(phi_edge) * np.diff(temperature) / np.diff(phi)
+        x_edge = np.concatenate(([-1.0], np.sin(phi_edge), [1.0]))
+        return D * np.diff(flux) / np.diff(x_edge)
 
     def calc_global_mean(self, temperature):
         """Compute the cosine-weighted global mean temperature.
